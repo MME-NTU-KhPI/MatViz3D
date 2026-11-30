@@ -1,8 +1,9 @@
-"""Stiffness of a solid / void voxel cell on the GPU (PyTorch): the solve of cellstiffness.cpp, for the Neural tab.
+"""Stiffness of a solid / void voxel cell on the GPU (PyTorch): the solve of cellstiffness.cpp, used by stiffness_check.py.
 
-The program starts this script as a separate process (cellstiffness_gpu.cpp) when an interpreter with PyTorch and an Apple GPU
-is found; without one the program solves on the CPU as before. Same equations and settings as the C++ solver the dataset was
-solved with (fft_homog.hpp, cellstiffness.cpp):
+The program's Neural tab used to start this script as a separate process; it now solves on the GPU in its own C++
+(fft_gpu_solver.cpp, OpenCL) with the same scheme, so this file is the PyTorch version of that solver for checks
+without the program. Same equations and settings as the C++ solver the dataset was solved with (fft_homog.hpp,
+cellstiffness.cpp):
 
   unknown      the zero-mean compatible strain fluctuation e of the periodic cell, strain = E + e, for six unit loads E
   equation     G : (C : (E + e)) = 0, G the compatibility projection in Fourier space; conjugate gradients on A e = G : C : e
@@ -16,8 +17,7 @@ The Apple GPU computes in single precision. That reaches the tolerance while the
 answers are reproduced to 0.004 % of E, median of 31 cells). With a void of 1e-6 the residual the recurrence carries drifts
 from the true one (answers off by up to 0.7 %, one cell of nine did not converge), so there the true residual b - A e is
 computed in double precision on the CPU and the GPU solves only the corrections (iterative refinement); the same cells then
-agree with the dataset to 0.003 %. The same solver as ~/claude-code/cellgen/fft_gpu.py, kept here so the program needs
-nothing outside its source tree.
+agree with the dataset to 0.003 %. The same solver as ~/claude-code/cellgen/fft_gpu.py.
 
     python3 gpu_stiffness.py --probe
         prints "OK <device>" when PyTorch with a GPU is there, else "NO <reason>"

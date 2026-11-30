@@ -300,8 +300,9 @@ void TestCellStiffness::testCompare()
     QVERIFY(std::isnan(noDensity[4].deviation));
 }
 
-// The GPU solver (tools/neural/gpu_stiffness.py, a separate process) against the program's own: the same cell, law and
-// settings must give the same stiffness. Skipped where no interpreter with PyTorch and a GPU is found.
+// The GPU solver (fft_gpu_solver.h, OpenCL) against the program's own: the same cell, law and settings must give the same
+// stiffness. Both stop at the tolerance 1e-5 along their own path, so they agree to about that, not to the last digit.
+// Skipped where there is no GPU with OpenCL.
 void TestCellStiffness::testGpuSolveEqualsTheCpuSolve()
 {
     const cellstiff::GpuSolver gpu = cellstiff::gpuSolver();
@@ -329,7 +330,7 @@ void TestCellStiffness::testGpuSolveEqualsTheCpuSolve()
     for (int i = 0; i < 6; ++i) scale = std::max(scale, std::abs(cpu.C[size_t(i)][size_t(i)]));
     for (int i = 0; i < 6; ++i)
         for (int j = 0; j < 6; ++j)
-            QVERIFY2(std::abs(g.C[size_t(i)][size_t(j)] - cpu.C[size_t(i)][size_t(j)]) < 2e-4 * scale,
+            QVERIFY2(std::abs(g.C[size_t(i)][size_t(j)] - cpu.C[size_t(i)][size_t(j)]) < 5e-5 * scale,
                      qPrintable(QString("C[%1][%2]: GPU %3, CPU %4").arg(i).arg(j).arg(g.C[size_t(i)][size_t(j)]).arg(cpu.C[size_t(i)][size_t(j)])));
 
     // The softer-void rule: a bar along x alone leaves nothing solid across it, so a second solve follows.
@@ -344,9 +345,12 @@ void TestCellStiffness::testGpuSolveEqualsTheCpuSolve()
     QCOMPARE(b.voidEta, 1e-6);
     QVERIFY(b.shareFirst < 0.985);
 
-    // A cell of the wrong size is refused without starting anything.
+    // A cell of the wrong size is refused without starting anything; so is a grid the FFT kernels do not take (11 is
+    // prime), which the Neural tab then solves on the CPU.
     const Solution wrong = cellstiff::solveOnGpu(gpu, std::vector<uint8_t>(10, 1), 12, law, settings);
     QVERIFY(!wrong.ok && !wrong.error.empty());
+    const Solution prime = cellstiff::solveOnGpu(gpu, std::vector<uint8_t>(11 * 11 * 11, 1), 11, law, settings);
+    QVERIFY(!prime.ok && !prime.cancelled && !prime.error.empty());
 
     // Stopping: the flag set from the start ends the solve without an answer.
     std::atomic<bool> stop{ true };

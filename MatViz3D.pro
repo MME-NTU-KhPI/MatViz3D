@@ -12,6 +12,7 @@ win32 {
 unix:!macos {
     CONFIG += link_pkgconfig
     PKGCONFIG += gl
+    LIBS += -ldl   # the GPU solver opens the OpenCL library at run time (opencl_runtime.cpp)
 }
 
 macos {
@@ -173,6 +174,8 @@ SOURCES += \
         cellstiffness.cpp \
         requestcheck.cpp \
         cellstiffness_gpu.cpp \
+        fft_gpu_solver.cpp \
+        opencl_runtime.cpp \
         neuralgeneratorcontroller.cpp \
         tensorfieldsnapshot.cpp \
         tensorglyphbuilder.cpp \
@@ -224,6 +227,8 @@ HEADERS += \
     cellstiffness.h \
     requestcheck.h \
     cellstiffness_gpu.h \
+    fft_gpu_solver.h \
+    opencl_runtime.h \
     neuralgeneratorcontroller.h \
     hdf5wrapper.h \
     hillcriterion.h \

@@ -83,6 +83,7 @@ class NeuralGeneratorController : public QObject
     Q_PROPERTY(QVariantMap solveInfo        READ solveInfo        NOTIFY comparisonChanged)
     Q_PROPERTY(bool        solving          READ solving          NOTIFY solvingChanged)
     Q_PROPERTY(QString     solveProgress    READ solveProgress    NOTIFY solveProgressChanged)
+    Q_PROPERTY(QString     cpuAlert         READ cpuAlert         NOTIFY cpuAlertChanged)
 
 public:
     explicit NeuralGeneratorController(QObject* parent = nullptr);
@@ -154,6 +155,13 @@ public:
     bool solving() const     { return m_solving; }
     /// "load 3 of 6 · iteration 142 · error 3.2e-04 · 42 s" while solving.
     QString solveProgress() const { return m_solveProgress; }
+    /**
+     * Why the last solve did not run on the GPU, in words for the tab ("no OpenCL
+     * library ...", "the GPU solve failed: ..."); empty while it runs or ran on
+     * the GPU, and before any solve. Set as soon as compare() falls back to the
+     * CPU, so the tab can say it before the minutes of the CPU solve.
+     */
+    QString cpuAlert() const { return m_cpuAlert; }
 
     /**
      * Makes one cell in a worker thread and shows it. `condition`: material
@@ -199,10 +207,12 @@ signals:
     void comparisonChanged();
     void solvingChanged();
     void solveProgressChanged();
+    void cpuAlertChanged();
     /// A solve started by compare() is over, whatever it gave.
     void compareFinished();
 
 private:
+    void setCpuAlert(const QString& text);
     struct Result {
         int32_t*** voxels = nullptr;   ///< owned until it becomes Parameters::voxels; null when no cell was made
         int n = 0;
@@ -260,6 +270,7 @@ private:
     bool m_compareNext = false;
     int m_solveThreads = 0;
     QString m_solveProgress;
+    QString m_cpuAlert;
     QVariantList m_comparison;
     QVariantMap m_solveInfo;
 };

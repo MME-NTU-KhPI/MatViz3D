@@ -778,6 +778,32 @@ Item {
                 color: panel.danger
             }
         }
+        // The solve is not on the GPU: said as soon as the controller falls back to the CPU, and kept with the result.
+        Rectangle {
+            visible: panel.ctrl.cpuAlert !== ""
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            implicitHeight: cpuAlertColumn.implicitHeight + 12
+            radius: 6
+            color: Qt.rgba(panel.danger.r, panel.danger.g, panel.danger.b, 0.12)
+            border.color: panel.danger
+            border.width: 1
+            ColumnLayout {
+                id: cpuAlertColumn
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 2
+                Caption {
+                    Layout.topMargin: 0
+                    text: qsTr("Not on the GPU")
+                    color: panel.danger
+                }
+                Note {
+                    text: panel.ctrl.cpuAlert
+                    color: panel.danger
+                }
+            }
+        }
         // While the cell is being solved: where the solver is, and the way out.
         RowLayout {
             visible: panel.ctrl.solving
@@ -826,7 +852,7 @@ Item {
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
                 ToolTip.text: qsTr("Solves this cell with the FFT solver the way the cells of the dataset were solved (six loads, the material "
-                                   + "set above) and puts what it has next to what was asked. Takes minutes; it can be stopped.")
+                                   + "set above) and puts what it has next to what was asked. Seconds on the GPU, minutes on the CPU; it can be stopped.")
             }
         }
     }

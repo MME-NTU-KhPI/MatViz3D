@@ -397,6 +397,7 @@ void NeuralGeneratorController::finish()
     m_predicted = r.predicted;
     m_solveInfo.clear();
     setRows(nullptr);
+    setCpuAlert(QString());
 
     const PrintabilityReport& pr = r.print;
     QStringList targetNames = m_condition.value(QStringLiteral("targets")).toMap().keys();
@@ -540,6 +541,7 @@ void NeuralGeneratorController::compare()
     m_solveProgress = tr("starting the solve");
     m_solveInfo.clear();
     setRows(nullptr);
+    setCpuAlert(QString());
     emit solvingChanged();
     emit solveProgressChanged();
     emit comparisonChanged();
@@ -574,16 +576,23 @@ void NeuralGeneratorController::compare()
                 if (m_solving) showSolution(first, QStringLiteral("first"));
             }, Qt::QueuedConnection);
         };
-        // On the GPU when an interpreter with PyTorch is there (looked up once, a few seconds), else - or when that
-        // process fails - the program's own solver on the CPU. Same equations and settings, so the same answer.
+        // On the GPU (OpenCL, looked up once) when there is one, else - or when the GPU solve fails - the program's own
+        // solver on the CPU. Same equations and settings, so the same answer.
+        // Either way the tab is told at once why the solve is not on the GPU (cpuAlert), before the CPU's minutes.
         const cellstiff::GpuSolver gpu = cellstiff::gpuSolver();
+        QString why;
         if (gpu.available()) {
             const cellstiff::Solution s = cellstiff::solveOnGpu(gpu, cell, n, law, settings, progress, firstPass, &m_solveCancel);
             if (s.ok || s.cancelled) return s;
+            why = tr("The GPU solve on %1 failed: %2").arg(gpu.device, QString::fromStdString(s.error));
             qWarning().noquote() << QString("[Neural] the GPU solve gave no answer (%1): solving on the CPU").arg(QString::fromStdString(s.error));
         } else {
-            qInfo().noquote() << QString("[Neural] no GPU solver (%1): solving on the CPU").arg(gpu.reason);
+            why = tr("No GPU solver: %1").arg(gpu.reason);
+            qWarning().noquote() << QString("[Neural] no GPU solver (%1): solving on the CPU").arg(gpu.reason);
         }
+        const QString alert = tr("%1. The cell is solved on the CPU with %2 threads: minutes instead of seconds.")
+                                  .arg(why).arg(settings.threads);
+        QMetaObject::invokeMethod(this, [this, alert]() { if (m_solving) setCpuAlert(alert); }, Qt::QueuedConnection);
         return cellstiff::solve(cell, n, law, settings, progress, firstPass, &m_solveCancel);
     }));
 }
@@ -612,6 +621,13 @@ void NeuralGeneratorController::showSolution(const cellstiff::Solution& solution
     };
     if (!solution.error.empty()) m_solveInfo.insert(QStringLiteral("error"), QString::fromStdString(solution.error));
     emit comparisonChanged();
+}
+
+void NeuralGeneratorController::setCpuAlert(const QString& text)
+{
+    if (text == m_cpuAlert) return;
+    m_cpuAlert = text;
+    emit cpuAlertChanged();
 }
 
 void NeuralGeneratorController::finishCompare()

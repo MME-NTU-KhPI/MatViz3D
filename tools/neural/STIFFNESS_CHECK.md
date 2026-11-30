@@ -1,8 +1,8 @@
 # Checking the stiffness solver on any computer
 
-`stiffness_check.py` computes the stiffness of a solid / void cell with the solver of the **Solve and compare** button of the Neural tab (`gpu_stiffness.py`, which must sit in the same folder). It runs on the GPU when PyTorch sees one, otherwise on the CPU.
+`stiffness_check.py` computes the stiffness of a solid / void cell with `gpu_stiffness.py` (which must sit in the same folder): the scheme of the **Solve and compare** button of the Neural tab written in PyTorch. It runs on the GPU when PyTorch sees one, otherwise on the CPU.
 
-`gpu_stiffness.py` is the only part of MatViz3D written in Python. Structure generation, the printability check, the CPU FFT solver the dataset was computed with and all three networks of the Neural tab are C++. When the program finds no Python with PyTorch and a GPU, Solve and compare uses the same scheme in C++ on the CPU, only slower.
+MatViz3D itself does not need Python for this: Solve and compare solves on the GPU in the program's own C++ through OpenCL (`fft_gpu_solver.cpp`; NVIDIA, AMD and Intel cards on Windows and Linux, Apple's GPUs on macOS) and on the CPU when there is no GPU. This script is a check that runs without the program.
 
 ## Installation
 
@@ -211,8 +211,4 @@ Exit code 0 means everything passed.
 
 ## MatViz3D on Windows
 
-The program looks for Python only in macOS and Linux paths. On Windows, point it to the Python the self-test passed with and restart it:
-
-```
-setx MATVIZ_GPU_PYTHON "C:\Users\<name>\AppData\Local\Programs\Python\Python312\python.exe"
-```
+The program does not use this script or Python: its GPU solve goes through OpenCL, which the NVIDIA, AMD and Intel drivers install. The log line `[Neural] no GPU solver (...)` says why the program solved on the CPU.
