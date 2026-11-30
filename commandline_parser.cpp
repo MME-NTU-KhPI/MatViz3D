@@ -129,7 +129,7 @@ QString Commandline_Parser::buildApplicationDescription()
             "                           mid plane (default: substrate); --mycelium_length, _spores, _unit, _angle, _wiggle, _fuse,\n"
             "                           _taper, _binding, _align, _anchors, _poor: growth settings; --mycelium_file: one piece per line\n"
             "                           (ax ay az bx by bz weight, cell units), overrides the growth\n";
-    desc += "  --form_a/b/c:            bio-inspired / architected forms (neovius_sheet ... hierarchical_gyroid): three shape\n"
+    desc += "  --form_a/b/c:            bio-inspired / architected forms (glass_sponge ... box_shell): three shape\n"
             "                           knobs 0..1 whose meaning depends on the form, e.g. glass_sponge diagonal offset /\n"
             "                           thickness / horizontal bracing (default 0.5 each)\n";
     desc += "  --browse <path>:         GUI: open the Dataset Browser on a dataset folder (manifest.csv + cells/), its manifest or a cell file\n";

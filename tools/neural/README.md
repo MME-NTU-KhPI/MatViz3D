@@ -59,10 +59,22 @@ A stand-alone check of a cell's stiffness in PyTorch, without the program, is `s
 ## After a new training run
 
 ```bash
-python3 tools/neural/export_cell_diffusion.py --cellgen <training folder> --run dif6 --ckpt gen_step005000.pt \
+python3 tools/neural/export_cell_diffusion.py --cellgen <training folder> --run dif9 --ckpt gen_step003500.pt \
         --note "what was measured on the cells of this model" --reference
-python3 tools/neural/export_cell_predictor.py --cellgen <training folder> --run pred1 --ckpt best.pt --reference
+python3 tools/neural/export_cell_predictor.py --cellgen <training folder> --run pred6 --ckpt best.pt --reference
 ```
+
+The three files have to come from one autoencoder: the diffusion network writes its code, the built-in decoder reads it and the
+predictor file carries its encoder. A new autoencoder therefore means all three exports, the decoder first (and a rebuild,
+the decoder is built in):
+
+```bash
+python3 tools/neural/export_cell_decoder.py --cellgen <training folder> --run ae2 --data data2 --reference
+```
+
+The diffusion and predictor files name their autoencoder (`ae2`); the program compares it with the decoder and refuses a
+mismatched pair. A network trained with the symmetry of the cell in its request (runs dif7 and later) is written as
+`MVCELLF3`: the Neural tab then shows the choice of the symmetry and builds a cell asked to be cubic or mirrored exactly so.
 
 `--reference` prints the numbers the C++ tests compare with (`tests/test_celldiffusion.cpp`, `tests/test_cellpredictor.cpp`); add them to the test when the architecture or the run changes. A new run of the same architecture needs no code change and no rebuild: the program reads the file when the first cell is generated. To compare the C++ sampler with PyTorch on one request:
 
@@ -71,7 +83,7 @@ clang++ -O2 -std=c++17 -I. tools/neural/diffusion_check.cpp celldiffusion.cpp ce
         -DMATVIZ_USE_ACCELERATE -framework Accelerate -Xpreprocessor -fopenmp \
         -I/opt/homebrew/opt/libomp/include -L/opt/homebrew/opt/libomp/lib -lomp
 ./diffusion_check models/cell_diffusion.bin models/cell_decoder.bin out
-python3 tools/neural/check_cell_diffusion.py out --cellgen <training folder> --run dif6 --ckpt gen_step005000.pt
+python3 tools/neural/check_cell_diffusion.py out --cellgen <training folder> --run dif9 --ckpt gen_step003500.pt
 ```
 
 Expected: one pass within ~1e-5, the code after 50 steps within ~1e-4, the decoded cell differing in at most a few of 262 144 voxels (rounding order of the sums).

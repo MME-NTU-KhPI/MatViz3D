@@ -31,6 +31,10 @@ template <class Source> void CellDiffusion::build(Source& src)
         m_tokenWeight = src.tensor(count * 2 * size_t(ce));
         m_tokenBias = src.tensor(count * size_t(ce));
     }
+    if (m_symmetry) {
+        m_symWeight = src.tensor(2 * size_t(ce));
+        m_symBias = src.tensor(size_t(ce));
+    }
     m_time0 = linear(m_ch[0], ce);
     m_time1 = linear(ce, ce);
     m_cond0 = linear(m_nc, ce);
@@ -84,6 +88,7 @@ template <class Source> void CellDiffusion::build(Source& src)
         m_token0 = linear(ce, ce);
         m_token1 = linear(ce, ce);
     }
+    if (m_symmetry) m_symAdd = linear(2, ce); // the symmetry and its flag, added to the vector of the level
 }
 
 bool CellDiffusion::open(const std::string& path, std::string* error)
@@ -97,10 +102,12 @@ bool CellDiffusion::open(const std::string& path, std::string* error)
     FileReader r;
     r.f = std::fopen(path.c_str(), "rb");
     if (!r.f) return fail("cannot open the file");
-    // "MVCELLF1": the first recipe (run dif2). "MVCELLF2" names the recipe after the sampler settings.
+    // "MVCELLF1": the first recipe (run dif2). "MVCELLF2" names the recipe after the sampler settings. "MVCELLF3"
+    // adds the symmetry of the cell (in the request, in the sampling) and the name of the autoencoder.
     char magic[8] = {};
     if (!r.take(magic, 8)) return fail("not a cell diffusion file");
-    const bool second = std::memcmp(magic, "MVCELLF2", 8) == 0;
+    const bool third = std::memcmp(magic, "MVCELLF3", 8) == 0;
+    const bool second = third || std::memcmp(magic, "MVCELLF2", 8) == 0;
     if (!second && std::memcmp(magic, "MVCELLF1", 8) != 0) return fail("not a cell diffusion file");
     m_zc = r.i32();
     m_codeN = r.i32();
@@ -126,6 +133,13 @@ bool CellDiffusion::open(const std::string& path, std::string* error)
         m_predictsV = returns == 1;
         m_tokens = request == 1;
     }
+    if (third) {
+        const int symmetry = r.i32(), symmetric = r.i32(); // the request carries the symmetry; the sampling keeps it
+        if (!r.ok || symmetry < 0 || symmetry > 1 || symmetric < 0 || symmetric > 1 || (symmetry && !m_tokens) || (symmetric && !symmetry))
+            return fail("bad header");
+        m_symmetry = symmetry == 1;
+        m_symmetricSampling = symmetric == 1;
+    }
     for (int i = 0; i < levels; ++i) {
         const int c = m_ch[size_t(i)];
         if (c < m_groups || c > 1024 || c % m_groups != 0 || c % 2 != 0 || c % m_heads != 0) return fail("bad layer sizes");
@@ -136,6 +150,7 @@ bool CellDiffusion::open(const std::string& path, std::string* error)
     r.i32(); // training step, part of the name
     m_name = r.str(64);
     m_note = r.str(4000);
+    if (third) m_autoencoder = r.str(64);
     const int nt = r.i32();
     if (!r.ok || !(m_clamp > 0) || nt < 0 || 2 * nt + 2 != m_nc) return fail("bad header");
     for (int j = 0; j < nt; ++j) {
@@ -212,12 +227,23 @@ bool CellDiffusion::targetRange(const std::string& key, double eGpa, double* lo,
     return false;
 }
 
-// The request as cellgen Conditions.request builds it: 24 targets, 24 flags "given", the material.
+int CellDiffusion::symmetryOf(const std::vector<float>& request) const
+{
+    if (!m_symmetry || request.size() != size_t(requestSize()) || request[size_t(m_nc) + 1] == 0.0f) return -1;
+    return int(std::lround(double(request[size_t(m_nc)]) * 1.5 + 1.5));
+}
+
+// The request as cellgen Conditions.request builds it: 24 targets, 24 flags "given", the material, and for a
+// network with the symmetry its level as (level - 1.5) / 1.5 and the flag "given".
 std::vector<float> CellDiffusion::request(const std::map<std::string, double>& targets, double eGpa, double nu, double aniso,
-                                          RequestNotes* notes) const
+                                          RequestNotes* notes, int symmetry) const
 {
     if (!m_opened) return {};
-    std::vector<float> v(size_t(m_nc), 0.0f);
+    std::vector<float> v(size_t(requestSize()), 0.0f);
+    if (m_symmetry && symmetry >= 0 && symmetry <= 3) {
+        v[size_t(m_nc)] = float((double(symmetry) - 1.5) / 1.5);
+        v[size_t(m_nc) + 1] = 1.0f;
+    }
     const size_t nt = m_targets.size();
     for (const auto& item : targets) {
         size_t j = 0;
@@ -282,13 +308,20 @@ std::vector<float> CellDiffusion::startNoise(uint32_t seed) const
 std::vector<float> CellDiffusion::requestTokens(const std::vector<float>& request) const
 {
     if (!m_tokens) return {};
-    const size_t nt = m_targets.size(), count = nt + 2, ce = size_t(m_token0.in);
+    const size_t nt = m_targets.size(), base = nt + 2, ce = size_t(m_token0.in);
+    const bool symmetry = m_symmetry && request[size_t(m_nc) + 1] != 0.0f;
+    const size_t count = base + (symmetry ? 1 : 0);
     std::vector<float> tokens(count * ce), in(ce);
     for (size_t t = 0; t < count; ++t) {
-        const float value = t < nt ? request[t] : request[2 * nt + (t - nt)], flag = t < nt ? request[nt + t] : 1.0f;
-        const float* w = m_tokenWeight.data() + t * 2 * ce;
-        const float* b = m_tokenBias.data() + t * ce;
-        for (size_t i = 0; i < ce; ++i) in[i] = value * w[i] + flag * w[ce + i] + b[i];
+        if (t < base) {
+            const float value = t < nt ? request[t] : request[2 * nt + (t - nt)], flag = t < nt ? request[nt + t] : 1.0f;
+            const float* w = m_tokenWeight.data() + t * 2 * ce;
+            const float* b = m_tokenBias.data() + t * ce;
+            for (size_t i = 0; i < ce; ++i) in[i] = value * w[i] + flag * w[ce + i] + b[i];
+        } else {
+            const float value = request[size_t(m_nc)], flag = request[size_t(m_nc) + 1];
+            for (size_t i = 0; i < ce; ++i) in[i] = value * m_symWeight[i] + flag * m_symWeight[ce + i] + m_symBias[i];
+        }
         std::vector<float> token = dense(m_token0, in);
         silu(token);
         token = dense(m_token1, token);
@@ -302,16 +335,21 @@ std::vector<float> CellDiffusion::requestTokens(const std::vector<float>& reques
 void CellDiffusion::forward(const std::vector<float>& x, int level, const std::vector<float>& request,
                             const std::vector<float>& tokens, Scratch& s, std::vector<float>& out) const
 {
-    const int count = int(m_targets.size()) + 2;
+    const int count = m_tokens ? int(tokens.size() / size_t(m_token0.in)) : 0; // with the token of the symmetry when it is given
     // The noise level as sines and cosines of falling frequency (in float, as PyTorch computes it), then two
-    // layers; the request through two layers of its own; their sum goes to every residual block.
+    // layers; the request through two layers of its own; their sum goes to every residual block. The symmetry
+    // and its flag are added through one more layer.
     std::vector<float> e = dense(m_time0, cellnet::levelWave(level, m_ch[0] / 2));
     silu(e);
     e = dense(m_time1, e);
-    std::vector<float> q = dense(m_cond0, request);
+    std::vector<float> q = dense(m_cond0, std::vector<float>(request.begin(), request.begin() + m_nc));
     silu(q);
     q = dense(m_cond1, q);
     for (size_t i = 0; i < e.size(); ++i) e[i] += q[i];
+    if (m_symmetry) {
+        const std::vector<float> sym = dense(m_symAdd, { request[size_t(m_nc)], request[size_t(m_nc) + 1] });
+        for (size_t i = 0; i < e.size(); ++i) e[i] += sym[i];
+    }
 
     int n = m_codeN;
     std::vector<float> h, t;
@@ -372,10 +410,32 @@ void CellDiffusion::forward(const std::vector<float>& x, int level, const std::v
 
 std::vector<float> CellDiffusion::predict(const std::vector<float>& x, int level, const std::vector<float>& request) const
 {
-    if (!m_loaded || x.size() != codeLength() || request.size() != size_t(m_nc) || level < 0 || level >= m_T) return {};
+    if (!m_loaded || x.size() != codeLength() || request.size() != size_t(requestSize()) || level < 0 || level >= m_T) return {};
     Scratch s;
     std::vector<float> out;
     forward(x, level, request, requestTokens(request), s, out);
+    return out;
+}
+
+// The starting noise of symmetric sampling, as cellgen diffusion.symmetric_noise: averaged over the images of the
+// group, every point scaled back to unit spread by the size of its orbit (the mean of n equal-variance values has
+// 1 / n of the variance); the mean of every channel, the shared shift of startNoise(), is kept.
+std::vector<float> CellDiffusion::symmetricNoise(const std::vector<float>& noise, int level) const
+{
+    const std::vector<cellnet::CubeOp> group = cellnet::symmetryGroup(level);
+    if (group.empty() || noise.size() != codeLength()) return noise;
+    const size_t n3 = size_t(m_codeN) * m_codeN * m_codeN;
+    std::vector<float> mean = noise;
+    cellnet::groupAverage(mean, m_zc, m_codeN, group);
+    const std::vector<int> orbit = cellnet::orbitSizes(m_codeN, group);
+    std::vector<float> out(noise.size());
+    for (int c = 0; c < m_zc; ++c) {
+        const float* v = noise.data() + size_t(c) * n3;
+        double sum = 0.0;
+        for (size_t i = 0; i < n3; ++i) sum += v[i];
+        const float m = float(sum / double(n3));
+        for (size_t i = 0; i < n3; ++i) out[size_t(c) * n3 + i] = m + (mean[size_t(c) * n3 + i] - m) * std::sqrt(float(orbit[i]));
+    }
     return out;
 }
 
@@ -386,20 +446,23 @@ std::vector<float> CellDiffusion::predict(const std::vector<float>& x, int level
 std::vector<float> CellDiffusion::sample(const std::vector<float>& request, const std::vector<float>& noise,
                                          const std::function<bool(int, int)>& progress, int steps) const
 {
-    if (!m_loaded || noise.size() != codeLength() || request.size() != size_t(m_nc)) return {};
+    if (!m_loaded || noise.size() != codeLength() || request.size() != size_t(requestSize())) return {};
     if (steps < 1) steps = m_steps;
+    // Symmetric sampling: the operations of the symmetry the request asks for (none when it asks for none).
+    const std::vector<cellnet::CubeOp> group = m_symmetricSampling ? cellnet::symmetryGroup(symmetryOf(request)) : std::vector<cellnet::CubeOp>();
     // The levels visited: evenly from the start level down to 0 (halves round to even, as numpy does).
     std::vector<int> ts(static_cast<size_t>(steps), m_start);
     for (int i = 1; i < steps; ++i) ts[size_t(i)] = int(std::nearbyint(m_start - double(m_start) * i / (steps - 1)));
     if (steps > 1) ts.back() = 0;
 
-    // The request with the targets hidden (the material stays), for guidance other than 1.
+    // The request with the targets and the symmetry hidden (the material stays), for guidance other than 1.
     std::vector<float> bare = request;
     std::fill(bare.begin(), bare.begin() + long(2 * m_targets.size()), 0.0f);
+    std::fill(bare.begin() + m_nc, bare.end(), 0.0f);
     const bool guided = m_guidance != 1.0f;
     const std::vector<float> tokens = requestTokens(request), bareTokens = guided ? requestTokens(bare) : std::vector<float>();
     Scratch s;
-    std::vector<float> x = noise, e, eBare, x0(x.size());
+    std::vector<float> x = group.empty() ? noise : symmetricNoise(noise, symmetryOf(request)), e, eBare, x0(x.size());
     for (int i = 0; i < steps; ++i) {
         if (progress && !progress(i, steps)) return {};
         const int t = ts[size_t(i)];
@@ -416,6 +479,7 @@ std::vector<float> CellDiffusion::sample(const std::vector<float>& request, cons
         } else {
             for (size_t j = 0; j < x.size(); ++j) x0[j] = std::min(std::max((x[j] - noisy * e[j]) / keep, -m_clamp), m_clamp);
         }
+        cellnet::groupAverage(x0, m_zc, m_codeN, group); // the estimate of the clean code stays symmetric
         if (i + 1 == steps) break;
         const double a2 = m_left[size_t(ts[size_t(i + 1)])];
         const float keep2 = float(std::sqrt(a2)), noisy2 = float(std::sqrt(1.0 - a2));

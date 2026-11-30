@@ -23,7 +23,9 @@
  */
 namespace cellnet {
 
-struct Conv { int cin = 0, cout = 0, stride = 1; std::vector<float> w, b; };  // w[cout][cin][3][3][3]
+/// taps = 3: a 3 x 3 x 3 convolution that wraps around, stride 1 or 2. taps = 2: a 2 x 2 x 2 convolution of stride 2,
+/// every output reads one block of 2 x 2 x 2 inputs (the step down of the encoder of autoencoder ae2).
+struct Conv { int cin = 0, cout = 0, stride = 1, taps = 3; std::vector<float> w, b; };  // w[cout][cin][taps][taps][taps]
 struct Norm { int channels = 0; std::vector<float> w, b; };
 struct Linear { int in = 0, out = 0; std::vector<float> w, b; };              // w[out][in]
 /// emb.out == 0: a block without the added vector (the blocks of the autoencoder).
@@ -90,13 +92,14 @@ struct Counter {
 };
 
 // The layers read from a source of tensors (FileReader or Counter), in the order PyTorch's state dict lists them.
-template <class Source> Conv readConv(Source& src, int cin, int cout, int stride)
+template <class Source> Conv readConv(Source& src, int cin, int cout, int stride, int taps = 3)
 {
     Conv c;
     c.cin = cin;
     c.cout = cout;
     c.stride = stride;
-    c.w = src.tensor(size_t(cout) * cin * 27);
+    c.taps = taps;
+    c.w = src.tensor(size_t(cout) * cin * taps * taps * taps);
     c.b = src.tensor(size_t(cout));
     return c;
 }
@@ -165,7 +168,8 @@ std::vector<float> dense(const Linear& l, const std::vector<float>& x);
 void silu(std::vector<float>& v);
 /// The noise level as `half` sines and `half` cosines of falling frequency (in float, as PyTorch computes it).
 std::vector<float> levelWave(int level, int half);
-/// 3 x 3 x 3 convolution that wraps around, stride 1 or 2; `in` is [cin][n][n][n], n <= 64.
+/// 3 x 3 x 3 convolution that wraps around, stride 1 or 2, or (taps = 2) the 2 x 2 x 2 one of stride 2; `in` is
+/// [cin][n][n][n], n <= 64.
 void conv3(const Conv& c, const std::vector<float>& in, int n, std::vector<float>& out, Scratch& s);
 /// GroupNorm over n3 positions, then SiLU when asked; in place.
 void groupNorm(const Norm& g, std::vector<float>& x, size_t n3, bool withSilu, int groups);
@@ -177,6 +181,20 @@ void attention(const Attn& a, std::vector<float>& x, int n, Scratch& s, int grou
 /// Attention of the n^3 positions to `count` tokens (rows of a.key.in numbers each); in place (x + output).
 void crossAttention(const Cross& a, std::vector<float>& x, int n, const std::vector<float>& tokens, int count, Scratch& s,
                     int groups, int heads);
+
+
+/// One symmetry of the cube about the centre of a grid: the axes permuted (axis d of the image is axis perm[d] of
+/// the original), then the axes whose bit is set in `flips` mirrored. The same operation acts on a code 16^3 and on
+/// a cell 64^3 (cellgen model.apply_op).
+struct CubeOp { int perm[3]; int flips; };
+/// The operations of a symmetry level of a cell (cellgen sym_labels.py and model.full_group): 3 cubic - the 48 of
+/// the cube, 1 or 2 - the 8 combinations of the three mirrors, anything else - none.
+std::vector<CubeOp> symmetryGroup(int level);
+/// x [channels][n][n][n] replaced by the mean of its images under the group, so it is unchanged by every operation
+/// of the group. An empty group changes nothing.
+void groupAverage(std::vector<float>& x, int channels, int n, const std::vector<CubeOp>& group);
+/// The number of different points every grid point is sent to by the group, [n][n][n] (1 for an empty group).
+std::vector<int> orbitSizes(int n, const std::vector<CubeOp>& group);
 
 } // namespace cellnet
 

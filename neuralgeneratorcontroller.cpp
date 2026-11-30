@@ -52,6 +52,15 @@ QString number(double x) { return QString::number(x, 'g', 3); }
 
 } // namespace
 
+namespace {
+// "ae2 step 22065" or "ae2" -> "ae2"; a file written before the name was stored belongs to ae1.
+QString autoencoderOf(const std::string& name)
+{
+    const QString run = QString::fromStdString(name).section(QLatin1Char(' '), 0, 0);
+    return run.isEmpty() ? QStringLiteral("ae1") : run;
+}
+} // namespace
+
 NeuralGeneratorController::NeuralGeneratorController(QObject* parent)
     : QObject(parent)
 {
@@ -82,6 +91,10 @@ NeuralGeneratorController::NeuralGeneratorController(QObject* parent)
                 m_diffusionMissing = tr("The diffusion weights %1 write a code of %2³ × %3, the decoder reads %4³ × %5")
                                          .arg(file).arg(m_diffusion.codeSize()).arg(m_diffusion.codeChannels())
                                          .arg(m_decoder.codeSize()).arg(m_decoder.codeChannels());
+            else if (autoencoderOf(m_diffusion.autoencoder()) != autoencoderOf(m_decoder.name()))
+                m_diffusionMissing = tr("The diffusion weights %1 write the code of autoencoder %2, the decoder is %3 "
+                                        "(MATVIZ_CELL_DECODER names another decoder file)")
+                                         .arg(file, autoencoderOf(m_diffusion.autoencoder()), QString::fromStdString(m_decoder.name()));
             else
                 m_useDiffusion = true;
             break;
@@ -105,6 +118,9 @@ NeuralGeneratorController::NeuralGeneratorController(QObject* parent)
             else if (m_predictor.cellSize() != m_decoder.cellSize())
                 qWarning().noquote() << QString("[Neural] the predictor weights %1 read a cell of %2^3, the decoder writes %3^3")
                                             .arg(file).arg(m_predictor.cellSize()).arg(m_decoder.cellSize());
+            else if (autoencoderOf(m_predictor.autoencoder()) != autoencoderOf(m_decoder.name()))
+                qWarning().noquote() << QString("[Neural] the predictor weights %1 read the code of autoencoder %2, the decoder is %3")
+                                            .arg(file, autoencoderOf(m_predictor.autoencoder()), QString::fromStdString(m_decoder.name()));
             else
                 m_usePredictor = true;
             break;
@@ -157,7 +173,10 @@ QString NeuralGeneratorController::predictorInfo() const
 std::map<std::string, double> NeuralGeneratorController::formTargets(const QVariantMap& condition, reqcheck::Material* material,
                                                                      reqcheck::Form* form)
 {
-    if (form) form->sameInAllDirections = condition.value(QStringLiteral("same_in_all_directions"), false).toBool();
+    if (form) {
+        form->sameInAllDirections = condition.value(QStringLiteral("same_in_all_directions"), false).toBool();
+        form->symmetry = condition.value(QStringLiteral("symmetry"), -1).toInt();
+    }
     const QVariantMap m = condition.value(QStringLiteral("material")).toMap();
     if (material) *material = { m.value(QStringLiteral("e_gpa"), 2.0).toDouble(), m.value(QStringLiteral("nu"), 0.38).toDouble(),
                                 m.value(QStringLiteral("aniso"), 1.0).toDouble() };
@@ -221,7 +240,8 @@ void NeuralGeneratorController::generate(const QVariantMap& condition)
         if (condition.contains(QStringLiteral("density"))) targets["density"] = condition.value(QStringLiteral("density")).toDouble();
         CellDiffusion::RequestNotes notes;
         request = m_diffusion.request(targets, eGpa, material.value(QStringLiteral("nu"), 0.38).toDouble(),
-                                      material.value(QStringLiteral("aniso"), 1.0).toDouble(), &notes);
+                                      material.value(QStringLiteral("aniso"), 1.0).toDouble(), &notes,
+                                      condition.value(QStringLiteral("symmetry"), -1).toInt());
         for (const std::string& key : notes.used) m_used << QString::fromStdString(key);
         for (const std::string& key : notes.unknown) m_unknown << QString::fromStdString(key);
         // A target outside what the training cells span was moved to the edge: say what the span is.
@@ -295,7 +315,11 @@ void NeuralGeneratorController::generate(const QVariantMap& condition)
             // No diffusion weights: random numbers with the statistics of real codes.
             code = decoder->randomCode(seed, smooth);
         }
-        std::vector<uint8_t> solid = decoder->decode(code);
+        // A request with a symmetry was sampled symmetric: the shares of solid are averaged over the same operations
+        // before the threshold, so the cell is exactly symmetric (as the generation checks of the training decode).
+        const int symmetry = diffusion && diffusion->symmetricSampling() ? diffusion->symmetryOf(request) : -1;
+        r.symmetry = symmetry;
+        std::vector<uint8_t> solid = symmetry >= 1 ? decoder->decodeSymmetric(code, symmetry) : decoder->decode(code);
         r.decodeMs = double(timer.nsecsElapsed()) / 1e6;
         timer.restart();
         const int n = r.n = decoder->cellSize();
@@ -438,6 +462,8 @@ void NeuralGeneratorController::finish()
         m_report.insert(QStringLiteral("cleaned"), m_clean);
         m_report.insert(QStringLiteral("removed_pieces"), r.removedPieces);
         m_report.insert(QStringLiteral("removed_pct"), removedPct);
+        // The symmetry the cell was made with: its operations were applied at every step and at the threshold.
+        m_report.insert(QStringLiteral("symmetry"), r.symmetry);
 
         QString line = QString("[Neural] %1, seed %2: %3 steps in %4 s, decoded in %5 ms; density %6")
                            .arg(QString::fromStdString(m_diffusion.name())).arg(m_seed).arg(r.steps)

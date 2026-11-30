@@ -29,6 +29,13 @@
  *     the channels of a block as well as shifting them.
  * With a guidance other than 1 every step asks the network twice, with the request
  * and with its targets hidden, and takes hidden + guidance * (with - hidden).
+ * A file "MVCELLF3" (runs dif7 - dif9, on the code of autoencoder ae2) adds the
+ * symmetry of the cell to the request: two more numbers (its level and the flag
+ * "given"), added to the vector of the level through a layer of their own and seen
+ * by the grid as one more token while the flag is set. Such a file may also ask for
+ * symmetric sampling: for a request with a symmetry the starting noise and the
+ * estimate of the clean code at every step are averaged over the operations of that
+ * symmetry, so the code - and the cell the decoder of ae2 makes of it - is symmetric.
  *
  * The network is trained outside the program (cellgen: diffusion.py, train_dif.py)
  * and exported by tools/neural/export_cell_diffusion.py; this is its forward pass
@@ -76,7 +83,16 @@ public:
     int codeChannels() const { return m_zc; }
     int codeSize() const { return m_codeN; }
     size_t codeLength() const { return size_t(m_zc) * m_codeN * m_codeN * m_codeN; }
-    int requestSize() const { return m_nc; }
+    /// Numbers in a request: the targets, their flags, the material, and with takesSymmetry() the symmetry and its flag.
+    int requestSize() const { return m_nc + (m_symmetry ? 2 : 0); }
+    /// The request carries the symmetry of the cell (file "MVCELLF3" of a network trained with it).
+    bool takesSymmetry() const { return m_symmetry; }
+    /// sample() keeps the code of a request with a symmetry symmetric (the recipe the run was checked with).
+    bool symmetricSampling() const { return m_symmetricSampling; }
+    /// "ae2": the autoencoder whose code the network writes; empty in the files written before "MVCELLF3" (ae1).
+    const std::string& autoencoder() const { return m_autoencoder; }
+    /// The symmetry level a request asks for (0 none, 1 three mirrors, 3 cubic), -1 when it gives none.
+    int symmetryOf(const std::vector<float>& request) const;
     /// Steps of the sampler and the noise level (of levels()) it starts from.
     int steps() const { return m_steps; }
     int startLevel() const { return m_start; }
@@ -101,18 +117,23 @@ public:
      * The 50 numbers of a request. targets: key -> value in the units of the dataset
      * (moduli in Pa, ratios and the density as they are); any subset may be given.
      * Material: Young's modulus in GPa, Poisson's ratio, and E across the layers / E
-     * along them (1 = isotropic). Needs open() only.
+     * along them (1 = isotropic). symmetry: the level asked of the cell (0 none, 1 three
+     * mirror planes, 3 cubic), -1 = not given; ignored by a network without it. Needs open() only.
      */
     std::vector<float> request(const std::map<std::string, double>& targets, double eGpa, double nu, double aniso,
-                               RequestNotes* notes = nullptr) const;
+                               RequestNotes* notes = nullptr, int symmetry = -1) const;
     /// The noise the sampling starts from: white noise plus one shared number per channel (the offset of the training).
     std::vector<float> startNoise(uint32_t seed) const;
+    /// The noise made symmetric under a level (cellgen diffusion.symmetric_noise): averaged over the operations and
+    /// scaled back to unit spread, the mean of every channel kept. sample() does it itself with symmetricSampling().
+    std::vector<float> symmetricNoise(const std::vector<float>& noise, int level) const;
     /// One pass of the network on the code x at the noise level `level`: the noise it sees in x, or v (predictsV()).
     std::vector<float> predict(const std::vector<float>& x, int level, const std::vector<float>& request) const;
     /**
      * The code for a request, in the network's scale (zero mean, unit spread per channel).
      * progress(step, steps) is called before every step; returning false stops the
      * sampling (an empty vector comes back). steps = 0 takes the count of the file.
+     * With symmetricSampling() and a symmetry in the request the code is kept symmetric.
      */
     std::vector<float> sample(const std::vector<float>& request, const std::vector<float>& noise,
                               const std::function<bool(int, int)>& progress = {}, int steps = 0) const;
@@ -129,7 +150,8 @@ private:
     struct Up { Res res; Attn attn; bool hasUp = false; Conv conv; Cross cross; };
 
     template <class Source> void build(Source& src);
-    /// The request as tokens (a row of 4 * channels[0] numbers each); empty in the first recipe.
+    /// The request as tokens (a row of 4 * channels[0] numbers each); empty in the first recipe. The token of the
+    /// symmetry is there only when the request gives it, so nothing looks at a symmetry that was not asked.
     std::vector<float> requestTokens(const std::vector<float>& request) const;
     void forward(const std::vector<float>& x, int level, const std::vector<float>& request, const std::vector<float>& tokens,
                  Scratch& s, std::vector<float>& out) const;
@@ -141,14 +163,16 @@ private:
     int m_zc = 0, m_codeN = 0, m_nc = 0, m_nb = 0, m_heads = 4, m_groups = 8, m_T = 1000, m_start = 980, m_steps = 50;
     std::vector<int> m_ch, m_attn;
     float m_offset = 0, m_clamp = 7, m_guidance = 1;
-    bool m_predictsV = false, m_tokens = false;
+    bool m_predictsV = false, m_tokens = false, m_symmetry = false, m_symmetricSampling = false;
+    std::string m_autoencoder;
     std::vector<double> m_left;     // share of the code left at every noise level (cosine schedule)
     std::vector<Target> m_targets;
     float m_matMean[2] = { 0, 0 }, m_matStd[2] = { 1, 1 };
     std::vector<float> m_codeMean, m_codeStd;
     // The layers, in the order of the forward pass.
     std::vector<float> m_tokenWeight, m_tokenBias;  // [token][value, flag][numbers], [token][numbers]
-    Linear m_time0, m_time1, m_cond0, m_cond1, m_token0, m_token1;
+    std::vector<float> m_symWeight, m_symBias;      // token of the symmetry: [value, flag][numbers], [numbers]
+    Linear m_time0, m_time1, m_cond0, m_cond1, m_token0, m_token1, m_symAdd;
     Conv m_inp, m_out;
     std::vector<Down> m_down;
     Res m_m1, m_m2;

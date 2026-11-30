@@ -51,6 +51,9 @@ int main(int argc, char** argv)
                 net.usesTokens() ? "as tokens too" : "as an added vector", net.steps(), net.startLevel(), double(net.offset()),
                 double(net.clamp()), double(net.guidance()));
     std::printf("note: %s\n", net.note().c_str());
+    if (net.takesSymmetry())
+        std::printf("the request carries the symmetry of the cell (asked here: cubic); symmetric sampling: %s; autoencoder %s\n",
+                    net.symmetricSampling() ? "yes" : "no", net.autoencoder().c_str());
 
     // The reference input of export_cell_diffusion.py --reference.
     const int n = net.codeSize(), zc = net.codeChannels();
@@ -64,7 +67,8 @@ int main(int argc, char** argv)
                         float(1.3 * std::sin(w * ((c + 1) * i + 2 * j + 3 * k) + 0.5 * c) * std::cos(w * (i - (c + 2) * j + k)) + 0.1 * c);
     CellDiffusion::RequestNotes notes;
     const std::vector<float> req = net.request({ { "Ex", 3.0e8 }, { "Ey", 3.0e8 }, { "Ez", 3.0e8 }, { "density", 0.30 },
-                                                 { "EmaxEmin", 1.5 }, { "nuMin", 0.1 } }, 2.0, 0.38, 1.0, &notes);
+                                                 { "EmaxEmin", 1.5 }, { "nuMin", 0.1 } }, 2.0, 0.38, 1.0, &notes,
+                                               net.takesSymmetry() ? 3 : -1); // a network with the symmetry is asked for a cubic cell
     std::printf("request:");
     for (size_t i = 0; i < req.size(); ++i)
         if (req[i] != 0.0f) std::printf(" [%zu] %.6f", i, double(req[i]));
@@ -105,7 +109,8 @@ int main(int argc, char** argv)
     for (int c = 0; c < zc; ++c)
         for (size_t i = 0; i < n3; ++i) code[size_t(c) * n3 + i] = code[size_t(c) * n3 + i] * net.codeSpread()[size_t(c)] + net.codeMean()[size_t(c)];
     t0 = seconds();
-    const std::vector<uint8_t> cell = decoder.decode(code);
+    const int level = net.symmetricSampling() ? net.symmetryOf(req) : -1;
+    const std::vector<uint8_t> cell = level >= 1 ? decoder.decodeSymmetric(code, level) : decoder.decode(code);
     size_t solid = 0;
     for (uint8_t v : cell) solid += v;
     std::printf("cell: %d^3, density %.4f (asked 0.30), decoded in %.2f s\n", decoder.cellSize(), double(solid) / double(cell.size()),

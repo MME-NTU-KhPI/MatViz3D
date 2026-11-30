@@ -41,6 +41,14 @@ public:
     std::vector<float> decodeLogits(const std::vector<float>& code) const;
     /// The decoded cell: 1 = solid, 0 = void.
     std::vector<uint8_t> decode(const std::vector<float>& code) const;
+    /**
+     * The decoded cell of a code that has the symmetry of a level (0 none, 1 three mirror
+     * planes, 3 cubic; cellnet::symmetryGroup): the shares of solid are averaged over the
+     * operations of the level before the threshold, so the cell is exactly symmetric. The
+     * decoder of autoencoder ae2 follows the symmetries of the cube only up to rounding, and
+     * a voxel at the threshold could fall on either side. Level 0 or less: decode(code).
+     */
+    std::vector<uint8_t> decodeSymmetric(const std::vector<float>& code, int level) const;
 
     /**
      * A random code with the per-channel mean and spread of the training codes.

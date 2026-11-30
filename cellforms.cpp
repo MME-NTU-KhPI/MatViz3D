@@ -13,11 +13,17 @@ namespace {
 constexpr double kTau = 2.0 * M_PI;
 constexpr double kInf = 1e300;
 constexpr double kMaxPiece = 0.25;   ///< longest piece of a segment form, cell edges
+constexpr double kPerfRim = 0.10;    ///< perforated plates: windows keep this far from the junction lines, cell edges
+constexpr int    kPerfGrid = 64;     ///< perforated plates: nodes per half panel of the grid the cut-off pieces are found on
+constexpr int    kPerfNeck = 3;      ///< perforated plates: a piece is joined through necks of at least 2 * this + 1 nodes
+                                     ///< (7 nodes = 0.055 cell edges = 3.5 voxels of a 64^3 cell, so the voxel grid keeps it)
 
 using V3 = std::array<double,3>;
 
 inline double wrapc(double v) { return v - std::round(v); }
 inline double frac(double v)  { return v - std::floor(v); }
+/// Distance to the nearest plane 0 (mod 1) of a coordinate, 0 ... 1/2.
+inline double foldc(double v) { const double f = frac(v); return std::min(f, 1.0 - f); }
 
 /// Uniform draws from the algorithm's generator (as mycelium.cpp does).
 struct Rand {
@@ -354,7 +360,7 @@ bool isSegmentKind(Kind k)
 
 const char* knobLabel(Kind k, int knob)
 {
-    static const char* t[12][3] = {
+    static const char* t[15][3] = {
         { "diagonal offset",      "diagonal thickness",  "horizontal bracing" },   // GlassSponge
         { "ring radius",          "bar attachment",      "bar thickness" },        // ChiralTwist
         { "layers (3 | 4)",       "crimp",               nullptr },                // Woven
@@ -367,9 +373,12 @@ const char* knobLabel(Kind k, int knob)
         { "chambers",             "waviness",            "labyrinth scale" },      // Cuttlebone
         { "feed / kill",          "pattern scale",       nullptr },                // Turing
         { "scale ratio (2..4)",   "outer wall",          nullptr },                // HierGyroid
+        { "window share",         "window fineness",     "thickness profile" },    // PerfPlates
+        { "tube size",            "section (circle..square)", "side window" },     // TubeLattice
+        { "shell size",           "shape (sphere..cube)", "corner thickening" },   // BoxShell
     };
     const int i = static_cast<int>(k);
-    return (i >= 0 && i < 12 && knob >= 0 && knob < 3) ? t[i][knob] : nullptr;
+    return (i >= 0 && i < 15 && knob >= 0 && knob < 3) ? t[i][knob] : nullptr;
 }
 
 std::vector<mycelium::Segment> segments(Kind k, const Knobs& kn)
@@ -393,6 +402,8 @@ void Field::clear()
     m_imgSite.clear(); m_imgSite.shrink_to_fit();
     m_g.clear(); m_h.clear();
     m_v.clear(); m_v.shrink_to_fit();
+    m_pp.clear();
+    m_ppState.clear();
 }
 
 void Field::build(Kind k, const Knobs& kn, std::mt19937& rng)
@@ -503,6 +514,119 @@ void Field::build(Kind k, const Knobs& kn, std::mt19937& rng)
             m_wmin = 1.0;
             break;
         }
+        case Kind::PerfPlates: {
+            const double hole = 0.5 * kn.a;
+            const int K = 1 + static_cast<int>(std::lround(2.0 * kn.b));
+            m_ppTaper = 0.6 * (2.0 * kn.c - 1.0);
+            for (int kx = 0; kx <= K; ++kx)
+                for (int ky = kx; ky <= K; ++ky) {
+                    if (kx == 0 && ky == 0) continue;
+                    // a normal draw by Box-Muller on the uniform draws (std::normal_distribution
+                    // differs between standard libraries)
+                    const double u1 = std::max(r.u(), 1e-300), u2 = r.u();
+                    const double nrm = std::sqrt(-2.0 * std::log(u1)) * std::cos(kTau * u2);
+                    m_pp.push_back({ double(kx), double(ky), nrm / std::sqrt(double(kx * kx + ky * ky)) });
+                }
+            // The windows of a panel: the nodes where the pattern is above a level, away from
+            // the junction lines (perfWindow() reads the nodes, not the pattern). A piece of the panel that the windows cut off from the frame
+            // (a ring of windows about the panel centre did this in a third of the draws and
+            // took most of the solid with it as a loose island) is made a window too. The
+            // level is found by bisection so that windows and cut-off pieces together take
+            // the share `hole` of the panel. All on kPerfGrid^2 nodes of a quarter of the
+            // panel; the other quarters are its mirror images.
+            m_ppLevel = kInf;
+            if (hole > 0.0) {
+                const int G = kPerfGrid;
+                std::vector<double> gv(size_t(G) * G);
+                std::vector<char> free(size_t(G) * G);         // the node may be a window
+                double gmin = kInf, gmax = -kInf;
+                for (int i = 0; i < G; ++i)
+                    for (int j = 0; j < G; ++j) {
+                        const double u = 0.5 * (i + 0.5) / G, v = 0.5 * (j + 0.5) / G;
+                        const double g = perfPattern(std::min(u, v), std::max(u, v));
+                        gv[size_t(i) * G + j] = g;
+                        free[size_t(i) * G + j] = std::min(u, v) > kPerfRim;
+                        gmin = std::min(gmin, g); gmax = std::max(gmax, g);
+                    }
+                auto node = [G](int i, int j) {                 // a node past an edge of the quarter is its mirror image
+                    return size_t(std::clamp(i, 0, G - 1)) * G + size_t(std::clamp(j, 0, G - 1));
+                };
+                std::vector<char> state, core;
+                std::vector<int> stack;
+                // state of every node at a level; returns the share of the panel that is not solid
+                auto classify = [&](double level) {
+                    state.assign(size_t(G) * G, 0);
+                    for (size_t n = 0; n < state.size(); ++n)
+                        if (free[n] && gv[n] > level) state[n] = 2;
+                    // core = solid nodes with solid nodes all around: what is left of the panel
+                    // after a layer of kPerfNeck nodes is taken off, so a thin neck joins nothing.
+                    // (Joined by a neck of 3 nodes, the piece still came loose on the voxel grid
+                    // in 2 of 40 draws: the bisection below stops right where a neck opens.)
+                    core.assign(state.size(), 0);
+                    for (int i = 0; i < G; ++i)
+                        for (int j = 0; j < G; ++j) {
+                            bool all = true;
+                            for (int di = -kPerfNeck; di <= kPerfNeck && all; ++di)
+                                for (int dj = -kPerfNeck; dj <= kPerfNeck; ++dj)
+                                    if (state[node(i + di, j + dj)] == 2) { all = false; break; }
+                            core[size_t(i) * G + j] = all;
+                        }
+                    // flood the core from the frame (nodes that may not be windows)
+                    stack.clear();
+                    for (int n = 0; n < G * G; ++n)
+                        if (core[size_t(n)] && !free[size_t(n)]) { core[size_t(n)] = 2; stack.push_back(n); }
+                    while (!stack.empty()) {
+                        const int n = stack.back(); stack.pop_back();
+                        const int i = n / G, j = n % G;
+                        const int nb[4][2] = { { i + 1, j }, { i - 1, j }, { i, j + 1 }, { i, j - 1 } };
+                        for (const auto& q : nb) {
+                            if (q[0] < 0 || q[0] >= G || q[1] < 0 || q[1] >= G) continue;
+                            const size_t m = size_t(q[0]) * G + size_t(q[1]);
+                            if (core[m] == 1) { core[m] = 2; stack.push_back(static_cast<int>(m)); }
+                        }
+                    }
+                    // a solid node is joined when a flooded core node is within kPerfNeck nodes of it
+                    size_t open = 0;
+                    for (int i = 0; i < G; ++i)
+                        for (int j = 0; j < G; ++j) {
+                            const size_t n = size_t(i) * G + j;
+                            if (state[n] == 0 && free[n]) {
+                                bool joined = false;
+                                for (int di = -kPerfNeck; di <= kPerfNeck && !joined; ++di)
+                                    for (int dj = -kPerfNeck; dj <= kPerfNeck; ++dj)
+                                        if (core[node(i + di, j + dj)] == 2) { joined = true; break; }
+                                if (!joined) state[n] = 1;
+                            }
+                            open += state[n] != 0;
+                        }
+                    return double(open) / double(state.size());
+                };
+                double lo = gmin - 1.0, hi = gmax + 1.0;       // everything a window ... no window
+                for (int it = 0; it < 40; ++it) {
+                    const double mid = 0.5 * (lo + hi);
+                    if (classify(mid) > hole) lo = mid; else hi = mid;
+                }
+                m_ppLevel = hi;
+                classify(hi);
+                m_ppState = state;
+            }
+            m_wmin = 1.0 - std::abs(m_ppTaper);
+            break;
+        }
+        case Kind::TubeLattice: {
+            m_tR    = 0.28 + 0.22 * kn.a;
+            m_tP    = 2.0 + 10.0 * kn.b * kn.b;
+            m_tHole = 0.6 * kn.c;
+            m_wmin  = 1.0;
+            break;
+        }
+        case Kind::BoxShell: {
+            m_bR     = 0.50 + 0.22 * kn.a;
+            m_bP     = 2.0 + 10.0 * kn.b * kn.b;
+            m_bTaper = 1.2 * kn.c;
+            m_wmin   = 1.0 - 0.4 * m_bTaper;                 // the weight on the centre planes (g = 0)
+            break;
+        }
         default:
             break;
     }
@@ -517,6 +641,9 @@ double Field::at(double x, double y, double z) const
         case Kind::Cuttlebone:  return cuttlebone(x, y, z);
         case Kind::Turing:      return turing(x, y, z);
         case Kind::HierGyroid:  return hierGyroid(x, y, z);
+        case Kind::PerfPlates:  return perfPlates(x, y, z);
+        case Kind::TubeLattice: return tubeLattice(x, y, z);
+        case Kind::BoxShell:    return boxShell(x, y, z);
         default:                return kInf;
     }
 }
@@ -667,6 +794,87 @@ double Field::hierGyroid(double x, double y, double z) const
     const double s = kTau * m_scale;
     const double f2 = gyroid(s * x, s * y, s * z, g);
     return std::abs(f2) / std::max(s * std::sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]), 1e-12);
+}
+
+// ── wall-dominated cubic cells ──────────────────────────────────────────────
+// All three read the point through its distances to the planes of the cell (the
+// faces or the centre planes), in an order that does not depend on the axis, and
+// the field is snapped to 1e-9: mirror images and axis permutations of a point
+// get the same number, so the cell has the full cubic symmetry voxel for voxel.
+
+/// The window pattern of a panel at the in-plane distances u <= v to the junction lines.
+double Field::perfPattern(double u, double v) const
+{
+    double g = 0.0;
+    for (const auto& t : m_pp)
+        g += t[2] * (std::cos(kTau * t[0] * u) * std::cos(kTau * t[1] * v) + std::cos(kTau * t[1] * u) * std::cos(kTau * t[0] * v));
+    return g;
+}
+
+/// Is the point of a panel (in-plane distances u <= v to the junction lines) cut away?
+/// Read from the node states alone: the four nodes around the point vote with their
+/// bilinear weights. (Reading the pattern itself at the point left a window thinner than
+/// the node spacing along the frame, which the search for cut-off pieces could not see
+/// and a 64^3 cell still resolved: the whole panel came loose in 8 of 100 draws.)
+bool Field::perfWindow(double u, double v) const
+{
+    if (u <= kPerfRim || m_ppState.empty()) return false;
+    const int G = kPerfGrid;
+    const double fu = u * 2.0 * G - 0.5, fv = v * 2.0 * G - 0.5;
+    const int i0 = static_cast<int>(std::floor(fu)), j0 = static_cast<int>(std::floor(fv));
+    const double tu = fu - i0, tv = fv - j0;
+    double open = 0.0;
+    for (int di = 0; di <= 1; ++di)
+        for (int dj = 0; dj <= 1; ++dj)
+            if (m_ppState[size_t(std::clamp(i0 + di, 0, G - 1)) * G + size_t(std::clamp(j0 + dj, 0, G - 1))] != 0)
+                open += (di ? tu : 1.0 - tu) * (dj ? tv : 1.0 - tv);
+    return open >= 0.5;
+}
+
+// Perforated plates: the plates x = 0, y = 0, z = 0 (mod 1) of the {100} plate
+// lattice. Each plate is cut away inside its own windows (+inf for that plate
+// only, like plate_hole), elsewhere the field is the distance to the plate over
+// the thickness weight of the point of the panel.
+double Field::perfPlates(double x, double y, double z) const
+{
+    const double d[3] = { foldc(x), foldc(y), foldc(z) };
+    double best = kInf;
+    for (int n = 0; n < 3; ++n) {                              // the plate normal to axis n
+        const double a = d[(n + 1) % 3], b = d[(n + 2) % 3];
+        const double u = std::min(a, b), v = std::max(a, b);   // u = distance to the junction lines
+        if (perfWindow(u, v)) continue;
+        best = std::min(best, d[n] / (1.0 + m_ppTaper * (4.0 * u - 1.0)));
+    }
+    return best < kInf ? std::round(best * 1e9) / 1e9 : best;
+}
+
+// Tube lattice: the wall of a tube is the set |r - R| <= c, r the superellipse
+// radius (u^p + v^p)^(1/p) of the point in the section of the tube; a side of a
+// tube has a round window about the line where the other two tubes cross it.
+double Field::tubeLattice(double x, double y, double z) const
+{
+    const double q[3] = { 0.5 - foldc(x), 0.5 - foldc(y), 0.5 - foldc(z) };   // distances to the centre planes
+    double best = kInf;
+    for (int ax = 0; ax < 3; ++ax) {                           // the tube along axis ax
+        const double a = q[(ax + 1) % 3], b = q[(ax + 2) % 3];
+        const double u = std::min(a, b), v = std::max(a, b);
+        if (m_tHole > 0.0 && v > 0.5 * m_tR && std::hypot(u, q[ax]) < m_tHole * m_tR) continue;
+        const double r = std::pow(std::pow(u, m_tP) + std::pow(v, m_tP), 1.0 / m_tP);
+        best = std::min(best, std::abs(r - m_tR));
+    }
+    return best < kInf ? std::round(best * 1e9) / 1e9 : best;
+}
+
+// Box shell: |r - R| over the thickness weight, r the superellipsoid radius of the
+// point about the cell centre. R >= 1/2, so the shell meets the faces of the cell
+// and joins the shells of the neighbouring cells there.
+double Field::boxShell(double x, double y, double z) const
+{
+    double q[3] = { 0.5 - foldc(x), 0.5 - foldc(y), 0.5 - foldc(z) };
+    std::sort(q, q + 3);
+    const double r = std::pow(std::pow(q[0], m_bP) + std::pow(q[1], m_bP) + std::pow(q[2], m_bP), 1.0 / m_bP);
+    const double g = std::cbrt(q[0] * q[1] * q[2]) / 0.5;
+    return std::round(std::abs(r - m_bR) / (1.0 + m_bTaper * (g - 0.4)) * 1e9) / 1e9;
 }
 
 std::vector<Wave> tpmsWaves(Surface s)

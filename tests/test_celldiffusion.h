@@ -19,6 +19,7 @@ private slots:
     void testRequestNotesAndRanges();
     void testMatchesPyTorchOnTheReferenceInput();
     void testShortSamplingMatchesPyTorch();
+    void testSymmetryInTheRequestAndTheSampling();
     void testStartNoiseIsReproducible();
     void testShortSamplingStopsAndRepeats();
     void testBrokenFilesAreRefused();

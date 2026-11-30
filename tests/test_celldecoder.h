@@ -12,6 +12,7 @@ class TestCellDecoder : public QObject
 private slots:
     void testLoadReadsTheHeader();
     void testMatchesPyTorchOnTheReferenceCode();
+    void testSymmetricDecodingGivesASymmetricCell();
     void testShiftedCodeGivesTheShiftedCell();
     void testRandomCodeIsReproducibleWithTheStoredStatistics();
     void testBrokenWeightsAreRefused();

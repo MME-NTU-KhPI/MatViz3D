@@ -1070,6 +1070,7 @@ double Lattice::familyField(LatticeFamily fam, double X, double Y, double Z) con
             return myceliumField(X, Y, Z);
         case LatticeFamily::Radiolarian: case LatticeFamily::TrabecularBone: case LatticeFamily::Wood:
         case LatticeFamily::Cuttlebone: case LatticeFamily::Turing: case LatticeFamily::HierarchicalGyroid:
+        case LatticeFamily::PerfPlates: case LatticeFamily::TubeLattice: case LatticeFamily::BoxShell:
             return m_formField.at(wrap01(X * m_cells), wrap01(Y * m_cells), wrap01(Z * m_cells));
     }
     return 0.0;

@@ -5,13 +5,14 @@
 
 The file is read by cellpredictor.cpp (class CellPredictor): voxel cell 64^3 -> code (encoder of the autoencoder the predictor
 was trained on) -> the 24 properties of a request (predictor). Little-endian:
-    "MVCELLP1"
+    "MVCELLP2"  ("MVCELLP1", written before 2026-11-21 for the encoder of ae1, has neither the taps nor the autoencoder)
     int32   cell size, code channels, code size, stem of the encoder, groups of GroupNorm, attention heads
     int32   levels of the encoder, channels[levels], blocks[levels]
+    int32   taps of the step down of the encoder: 3 = a 3 x 3 x 3 convolution of stride 2 (ae1), 2 = a 2 x 2 x 2 one (ae2)
     int32   levels of the predictor, channels[levels], attention[levels], blocks per level, width of the hidden layer,
             numbers of the material (2)
-    int32   training step; int32 length + bytes of the name ("pred1 step 14000"); int32 length + bytes of the note (--note:
-            what was measured on this model, shown in the Neural tab)
+    int32   training step; int32 length + bytes of the name ("pred6 step 14000"); int32 length + bytes of the note (--note:
+            what was measured on this model, shown in the Neural tab); int32 length + bytes of the autoencoder ("ae2")
     int32   targets; for each: int32 length + bytes of its key, int32 kind (0 plain, 1 ln, 2 ln(1 + x), 3 ln(x / E material)),
             float32 lo, hi, mean, std
     float32 mean[2], std[2] of the material (Poisson's ratio, anisotropy); mean[zc], std[zc] of the code channels
@@ -29,7 +30,7 @@ import numpy as np, torch
 HERE = pathlib.Path(__file__).resolve().parent
 ap = argparse.ArgumentParser()
 ap.add_argument('--cellgen', default=str(pathlib.Path.home() / 'claude-code/cellgen'))
-ap.add_argument('--run', default='pred1'); ap.add_argument('--ckpt', default='best.pt')
+ap.add_argument('--run', default='pred6'); ap.add_argument('--ckpt', default='best.pt')
 ap.add_argument('--out', default=str(HERE.parent.parent / 'models/cell_predictor.bin'))
 ap.add_argument('--note', default='', help='what was measured on this model; the Neural tab shows it as is')
 ap.add_argument('--reference', action='store_true', help='print the numbers of the reference inputs for the C++ test')
@@ -39,19 +40,21 @@ from predictor import Predictor                                                 
 from model import AutoEncoder                                                    # noqa: E402
 
 root = pathlib.Path(a.cellgen)
-ck = torch.load(root / 'runs' / a.run / a.ckpt, map_location='cpu'); cfg, norm, sd = ck['cfg'], ck['norm'], ck['avg']
+ck = torch.load(root / 'runs' / a.run / a.ckpt, map_location='cpu', weights_only=False); cfg, norm, sd = ck['cfg'], ck['norm'], ck['avg']
+assert cfg.get('head', 'direct') == 'direct', 'the C++ predictor reads the 24 answers of the last layer (head direct)'
 net = Predictor(**cfg); net.load_state_dict(sd); net.eval()
-ak = torch.load(root / 'runs' / norm['ae'] / 'best.pt', map_location='cpu'); acfg = ak['cfg']
+ak = torch.load(root / 'runs' / norm['ae'] / 'best.pt', map_location='cpu', weights_only=False); acfg = ak['cfg']
+TAPS = 2 if acfg.get('down', 'k3') == 'k2' else 3; aname = str(norm['ae']).encode()
 ae = AutoEncoder(**acfg); ae.load_state_dict(ak['avg']); ae.eval()
 enc = [(k, v) for k, v in ae.state_dict().items() if k.startswith('enc.')]
 KIND = {'plain': 0, 'log': 1, 'log1p': 2, 'logE': 3}; HEADS, GROUPS, CODE, CELL = 4, 8, 16, 64
 name = f'{a.run} step {ck["step"]}'.encode(); note = a.note.encode()
 
-out = bytearray(b'MVCELLP1')
+out = bytearray(b'MVCELLP2')
 out += struct.pack('<6i', CELL, cfg['zc'], CODE, acfg['stem'], GROUPS, HEADS)
-out += struct.pack(f'<i{2 * len(acfg["ch"])}i', len(acfg['ch']), *acfg['ch'], *acfg['blocks'])
+out += struct.pack(f'<i{2 * len(acfg["ch"])}i', len(acfg['ch']), *acfg['ch'], *acfg['blocks']) + struct.pack('<i', TAPS)
 out += struct.pack(f'<i{2 * len(cfg["ch"])}i3i', len(cfg['ch']), *cfg['ch'], *cfg['attn'], cfg['nb'], cfg['hid'], cfg['nm'])
-out += struct.pack('<2i', int(ck['step']), len(name)) + name + struct.pack('<i', len(note)) + note
+out += struct.pack('<2i', int(ck['step']), len(name)) + name + struct.pack('<i', len(note)) + note + struct.pack('<i', len(aname)) + aname
 out += struct.pack('<i', len(norm['keys']))
 for j, key in enumerate(norm['keys']):
     k = key.encode(); out += struct.pack('<i', len(k)) + k + struct.pack('<i4f', KIND[norm['kind'][j]], norm['lo'][j], norm['hi'][j], norm['mean'][j], norm['std'][j])

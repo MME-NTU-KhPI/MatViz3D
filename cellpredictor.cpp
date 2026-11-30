@@ -19,7 +19,7 @@ template <class Source> void CellPredictor::build(Source& src)
     m_encInp = cellnet::readConv(src, m_stem * m_stem * m_stem, m_encCh[0], 1);
     for (int lvl = 0; lvl < encLevels; ++lvl) {
         const int c = m_encCh[size_t(lvl)];
-        if (lvl > 0) m_encDown.push_back(cellnet::readConv(src, m_encCh[size_t(lvl - 1)], c, 2));
+        if (lvl > 0) m_encDown.push_back(cellnet::readConv(src, m_encCh[size_t(lvl - 1)], c, 2, m_encTaps));
         for (int b = 0; b < m_encBlocks[size_t(lvl)]; ++b) m_encRes[size_t(lvl)].push_back(cellnet::readRes(src, c, c, 0));
     }
     m_encNorm = cellnet::readNorm(src, m_encCh.back());
@@ -66,8 +66,11 @@ bool CellPredictor::load(const std::string& path, std::string* error)
     FileReader r;
     r.f = std::fopen(path.c_str(), "rb");
     if (!r.f) return fail("cannot open the file");
+    // "MVCELLP2" adds the kind of the step down of the encoder and the name of the autoencoder to "MVCELLP1".
     char magic[8] = {};
-    if (!r.take(magic, 8) || std::memcmp(magic, "MVCELLP1", 8) != 0) return fail("not a cell predictor file");
+    if (!r.take(magic, 8)) return fail("not a cell predictor file");
+    const bool second = std::memcmp(magic, "MVCELLP2", 8) == 0;
+    if (!second && std::memcmp(magic, "MVCELLP1", 8) != 0) return fail("not a cell predictor file");
     m_cellN = r.i32();
     m_zc = r.i32();
     m_codeN = r.i32();
@@ -80,6 +83,10 @@ bool CellPredictor::load(const std::string& path, std::string* error)
         return fail("bad header");
     for (int i = 0; i < encLevels; ++i) m_encCh.push_back(r.i32());
     for (int i = 0; i < encLevels; ++i) m_encBlocks.push_back(r.i32());
+    if (second) {
+        m_encTaps = r.i32();
+        if (!r.ok || (m_encTaps != 2 && m_encTaps != 3)) return fail("bad header");
+    }
     const int levels = r.i32();
     if (!r.ok || levels < 1 || levels > 5 || m_codeN % (1 << (levels - 1)) != 0) return fail("bad header");
     for (int i = 0; i < levels; ++i) m_ch.push_back(r.i32());
@@ -99,6 +106,7 @@ bool CellPredictor::load(const std::string& path, std::string* error)
     r.i32(); // training step, part of the name
     m_name = r.str(64);
     m_note = r.str(4000);
+    if (second) m_autoencoder = r.str(64);
     const int nt = r.i32();
     if (!r.ok || nt < 1 || nt > 4096) return fail("bad header");
     for (int j = 0; j < nt; ++j) {
@@ -137,7 +145,8 @@ bool CellPredictor::load(const std::string& path, std::string* error)
 }
 
 // Encoder of the autoencoder (cellgen model.py): every stem^3 block of voxels becomes stem^3 channels (solid +1,
-// void -1), then convolutions and residual blocks down to the code grid; the first half of the output channels is
+// void -1), then convolutions and residual blocks down to the code grid (the step down is a 3 x 3 x 3 convolution of
+// stride 2 in ae1 and a 2 x 2 x 2 one in ae2, cellnet::conv3 does either); the first half of the output channels is
 // the mean of the code, which is the code of the cell.
 std::vector<float> CellPredictor::encode(const std::vector<uint8_t>& cell) const
 {

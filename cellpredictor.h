@@ -54,6 +54,8 @@ public:
     const std::string& name() const { return m_name; }
     /// What was measured on this model (written at export).
     const std::string& note() const { return m_note; }
+    /// "ae2": the autoencoder whose encoder is in the file; empty in the files written before "MVCELLP2" (ae1).
+    const std::string& autoencoder() const { return m_autoencoder; }
     size_t weightCount() const { return m_weights; }
     /// Voxels per edge of the cell it reads.
     int cellSize() const { return m_cellN; }
@@ -85,9 +87,10 @@ private:
     template <class Source> void build(Source& src);
 
     bool m_loaded = false;
-    std::string m_path, m_name, m_note;
+    std::string m_path, m_name, m_note, m_autoencoder;
     size_t m_weights = 0;
     int m_cellN = 0, m_zc = 0, m_codeN = 0, m_stem = 1, m_groups = 8, m_heads = 4, m_nb = 0, m_hidden = 0;
+    int m_encTaps = 3;  // the step down of the encoder: 3 = a 3 x 3 x 3 convolution of stride 2 (ae1), 2 = a 2 x 2 x 2 one (ae2)
     std::vector<int> m_encCh, m_encBlocks, m_ch, m_attn;
     std::vector<Target> m_targets;
     float m_matMean[2] = { 0, 0 }, m_matStd[2] = { 1, 1 };

@@ -70,6 +70,7 @@ class NeuralGeneratorController : public QObject
     Q_PROPERTY(QString     diffusionInfo    READ diffusionInfo    CONSTANT)
     Q_PROPERTY(QString     diffusionNote    READ diffusionNote    CONSTANT)
     Q_PROPERTY(QString     diffusionMissing READ diffusionMissing CONSTANT)
+    Q_PROPERTY(bool        symmetry         READ symmetry         CONSTANT)
     Q_PROPERTY(bool        predictor        READ predictor        CONSTANT)
     Q_PROPERTY(QString     predictorInfo    READ predictorInfo    CONSTANT)
     Q_PROPERTY(QString     predictorNote    READ predictorNote    CONSTANT)
@@ -94,6 +95,8 @@ public:
     QString modelInfo() const;
     /// The diffusion weights were found: the code is written from the targets, not drawn at random.
     bool diffusion() const   { return m_useDiffusion; }
+    /// The diffusion network takes the symmetry of the cell as a part of the request (runs dif7 - dif9): the form shows its choice.
+    bool symmetry() const    { return m_useDiffusion && m_diffusion.takesSymmetry(); }
     /// "dif2 step 30000 · 23 484 868 weights · 50 steps"
     QString diffusionInfo() const;
     /// What was measured on the cells of this model (written into the weights file at export).
@@ -222,6 +225,7 @@ private:
         int steps = 0;
         size_t solidVoxels = 0, removedVoxels = 0;   ///< solid before the cleaning, and what it cleared
         int removedPieces = 0;
+        int symmetry = -1;             ///< the symmetry level the cell was sampled and decoded with; -1: none was kept
         std::map<std::string, double> predicted;     ///< the predictor's estimate of the cell as shown (moduli in Pa); empty without it
         double predictMs = 0.0;
         QString error;                 ///< why no cell was made (empty when the sampling was stopped by the program closing)
