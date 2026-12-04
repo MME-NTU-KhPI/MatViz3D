@@ -15,6 +15,8 @@ private slots:
     void testWaveBatchFormulaPolycrystall();
     void testSurfaceModeSkipsWave();
     void testProbabilityWaveBatchesProgressive();
+    void testProbabilityWaveSobol_data();
+    void testProbabilityWaveSobol();
 };
 
 #endif // TEST_WAVE_NUCLEATION_H

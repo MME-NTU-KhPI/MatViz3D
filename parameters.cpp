@@ -69,6 +69,7 @@ int Parameters::initial_nuclei_count = 1;
 bool Parameters::is_wave_generation = false;
 double Parameters::wave_peak_fraction = 0.20;
 double Parameters::wave_end_fraction = 0.60;
+QString Parameters::wave_seed_mode = "Precomputed";
 unsigned int Parameters::num_rnd_loads = 0;
 QString Parameters::prob_preset = "Sphere (Circle)";
 QString Parameters::polycrystall_neighborhood = "Moore (26)";
@@ -251,6 +252,7 @@ void Parameters::resetDefaults()
     is_wave_generation = false;
     wave_peak_fraction = 0.20;
     wave_end_fraction = 0.60;
+    wave_seed_mode = "Precomputed";
     num_rnd_loads = 0;
     prob_preset = "Sphere (Circle)";
     polycrystall_neighborhood = "Moore (26)";
@@ -1440,6 +1442,16 @@ void Parameters::setWaveEndFraction(double value)
     if (std::abs(wave_end_fraction - value) > 1e-9) {
         wave_end_fraction = value;
         emit waveEndFractionChanged();
+    }
+}
+
+void Parameters::setWaveSeedMode(const QString& value)
+{
+    // anything that is not "stream" is the default, "Precomputed"
+    const QString v = value.trimmed().toLower().startsWith("stream") ? "Stream" : "Precomputed";
+    if (wave_seed_mode != v) {
+        wave_seed_mode = v;
+        emit waveSeedModeChanged();
     }
 }
 

@@ -5,7 +5,9 @@
 #include <chrono>
 #include <vector>
 #include <array>
+#include <memory>
 #include <QString>
+#include "lowdiscrepancy.hpp"
 
 struct CrystallizationRecord
 {
@@ -76,6 +78,26 @@ private:
     unsigned int growFrontier(unsigned int maxCaptures, size_t active_size);
     int nucleateWave(unsigned int counter_max, QString& logInfo);
     void fillIsolatedVoxels();
+
+    // ── Sobol seeds of the nucleation wave (seed_method = Sobol, wave on) ─────
+    // Precomputed: the points of all numColors nuclei are made at the start
+    //   (qmc::seedVoxels) and taken in order; the first initial_nuclei of them
+    //   are the nuclei of step 0. A point whose voxel the growth has already taken
+    //   moves to the nearest free voxel, so the number of nuclei is kept.
+    // Stream: the same sequence drawn one point at a time (qmc::SeedStream, O(1)
+    //   per point); a point on an occupied voxel is skipped.
+    enum class WaveSeedSource { None, Precomputed, Stream };
+    WaveSeedSource m_waveSeedSource = WaveSeedSource::None;
+    std::vector<std::array<int, 3>> m_waveSeedList;   ///< Precomputed mode
+    size_t m_waveSeedNext = 0;                        ///< next unused entry of the list
+    std::unique_ptr<qmc::SeedStream> m_waveStream;    ///< Stream mode
+    long long m_waveStreamDraws = 0;
+    int m_waveSeedMoved = 0;     ///< Precomputed: points moved to a free voxel
+    int m_waveSeedSkipped = 0;   ///< Stream: points skipped (voxel already taken)
+
+    void prepareWaveSeeds();
+    bool nextSobolNucleus(Coordinate& out);
+    bool nearestFreeVoxel(const Coordinate& from, Coordinate& out) const;
 };
 
 #endif // PROBABILITY_ALGORITHM_H

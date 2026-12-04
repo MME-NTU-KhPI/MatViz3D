@@ -14,6 +14,7 @@ private slots:
     void testVolumeSeedingDistribution();
     void testVolumeSeedingCapacity();
     void testSurfaceSeedingSixFaces();
+    void testThinFilmSobol();
     void testSurfaceSeedingPlaneCapacity();
 };
 

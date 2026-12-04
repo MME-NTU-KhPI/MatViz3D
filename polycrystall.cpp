@@ -105,7 +105,7 @@ void Polycrystall::Initialization(bool isWaveGeneration)
 
     QString flagsDesc;
     if (flags.isPeriodicStructure) flagsDesc += ", periodic";
-    if (flags.isThinLayer) flagsDesc += QString(", thin layer (%1)").arg(m_layerDirection);
+    if (flags.isThinLayer) flagsDesc += QString(", thin film (%1)").arg(m_layerDirection);
 
     qDebug().noquote()
         << QString("[Polycrystall] %1^3 grid (%2 voxels), %3 seeds, %4%5")
@@ -235,7 +235,7 @@ static std::vector<ParamField> polycrystallSchema()
         { "points",      "Points",        ParamField::PointsMode, 10, 1, 100000,
          { "Size", "Concentration" }, "main" },
         { "is_periodic", "Periodic cell", ParamField::Bool,       false, {}, {}, {}, "main" },
-        { "is_thin_layer", "Thin layer",  ParamField::Bool,       false, {}, {}, {}, "main" },
+        { "is_thin_layer", "Thin film",   ParamField::Bool,       false, {}, {}, {}, "main" },
         dirField,
         { "polycrystall_neighborhood", "Neighborhood", ParamField::Enum, "Moore (26)", {}, {},
          { "Moore (26)", "von Neumann (6)", "Radial (18)" }, "main" },

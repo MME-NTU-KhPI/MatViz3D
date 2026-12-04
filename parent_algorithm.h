@@ -34,6 +34,11 @@ class Parent_Algorithm
 protected:
     void Random_Generate_Points(int currentPoints);
     int Sobol_Generate_Points(int currentPoints);
+    /// One line in the log: Sobol on / off, sigma, seed count (every algorithm that places seeds).
+    void logSeedMethod(int seedCount) const;
+    /// When > 0, Sobol_Generate_Points ties the jitter to this many seeds instead of the
+    /// number it is asked for (set by an algorithm that places its seeds in several batches).
+    int m_sobolScaleCount = 0;
     void Grid_Generate_Points(int currentPoints);
     void Thin_Layer_Generate_Points(int currentPoints);
 

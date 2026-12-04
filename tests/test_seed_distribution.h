@@ -15,6 +15,7 @@ private slots:
     void testRandomSeedsUnchanged_data();
     void testRandomSeedsUnchanged();
     void testSeedVoxelsUniqueAndDeterministic();
+    void testSeedStreamAndScaleCount();
     void testSobolAlgorithms_data();
     void testSobolAlgorithms();
     void testSobolLowersGrainSizeScatter();

@@ -156,6 +156,7 @@ QString Commandline_Parser::buildApplicationDescription()
     desc += "  --lattice_metric_y/z:    Lattice thickness metric, 0.25..4 (default 1): a distance along Y / Z counts this many times, so members\n"
             "                           measured along that axis come out thinner (struts, plates, cubic assembly, uniform-wall sheets)\n";
     desc += "  --prob_matrix_mode:      volume ('Volume Sampling') | surface ('Surface Flux')\n";
+    desc += "  --wave_seed_mode:        Probability wave nucleation with --seed-method sobol: precomputed (all Sobol points made at the start, an occupied one moves to the nearest free voxel) | stream (drawn one by one, occupied skipped)\n";
     desc += "  --texture:               random | extrusion | rolling | recrystallization | shear | scattered_cube\n";
     desc += "  --lattice:               fcc | bcc\n";
     desc += "  --prob_preset:           'Sphere (Circle)', 'Prolate (Needle)', 'Oblate (Disc)', 'Triaxial Ellipsoid', 'Superellipsoid (Cube)', 'Custom'\n";
@@ -235,9 +236,9 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
     parser.addOption(QCommandLineOption(QStringList() << "neighborhood" << "polycrystall_neighborhood",
         "[Polycrystall] Neighborhood stencil: 'Moore (26)' | 'von Neumann (6)' | 'Radial (18)' (aliases: Moore, Neumann, Radial). Default: 'Moore (26)'", "stencil"));
     parser.addOption(QCommandLineOption(QStringList() << "thin-layer" << "thin_layer",
-        "[Polycrystall] Generate all initial grain seeds on the same plane (thin layer mode)."));
+        "[Polycrystall] Generate all initial grain seeds on the same plane (thin film mode)."));
     parser.addOption(QCommandLineOption(QStringList() << "layer-direction" << "layer_direction",
-        "[Polycrystall] Starting direction of the thin layer film: '+Z' | '-Z' | '+X' | '-X' | '+Y' | '-Y' (default: '+Z').", "dir"));
+        "[Polycrystall] Starting direction of the thin film: '+Z' | '-Z' | '+X' | '-X' | '+Y' | '-Y' (default: '+Z').", "dir"));
 
     // ── Voronoi Tessellation & Riemannian Metric ──────────────────────────
     parser.addOption(QCommandLineOption("minkowski_p",
@@ -466,6 +467,8 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
         "[Probability] Solid volume fraction where 100% of nuclei are placed in [0, 1] (default: 0.60).", "frac"));
     parser.addOption(QCommandLineOption("wave_coefficient",
         "[Probability] Rate coefficient for wave nucleation kinetics (default: 0.1).", "val"));
+    parser.addOption(QCommandLineOption("wave_seed_mode",
+        "[Probability] Wave nucleation with --seed-method sobol: 'precomputed' = all Sobol points generated at the start and taken in order (an occupied one moves to the nearest free voxel), 'stream' = points drawn one by one, occupied ones skipped (default: precomputed).", "mode"));
 
     // ── Material & Crystallographic Texture ───────────────────────────────
     parser.addOption(QCommandLineOption("material",
@@ -644,9 +647,9 @@ void Commandline_Parser::printJsonHelp()
     // Polycrystall
     addOpt("neighborhood", "Polycrystall", "string", "stencil", "Moore (26)", "Cellular automaton neighborhood stencil",
            QStringList() << "Moore (26)" << "von Neumann (6)" << "Radial (18)");
-    addOpt("thin-layer", "Polycrystall", "bool", "", "false", "Generate all initial grain seeds on the same plane (thin layer mode)");
+    addOpt("thin-layer", "Polycrystall", "bool", "", "false", "Generate all initial grain seeds on the same plane (thin film mode)");
     addOpt("layer-direction", "Polycrystall", "string", "dir", "+Z",
-           "Starting direction of the thin layer film ('+Z', '-Z', '+X', '-X', '+Y', '-Y')",
+           "Starting direction of the thin film ('+Z', '-Z', '+X', '-X', '+Y', '-Y')",
            QStringList() << "+Z" << "-Z" << "+X" << "-X" << "+Y" << "-Y");
 
     // Voronoi
@@ -761,6 +764,7 @@ void Commandline_Parser::printJsonHelp()
     addOpt("stefan_number", "Probability", "float", "val", "", "Thermodynamic Stefan cooling limit number for probabilistic growth");
     addOpt("wave_generation", "Probability", "bool", "", "false", "Enable continuous wave nucleation (transformation-fraction controlled)");
     addOpt("initial_nuclei", "Probability", "int", "count", "", "Number of initial nuclei present at step 0 for wave nucleation");
+    addOpt("wave_seed_mode", "Probability", "string", "mode", "precomputed", "Sobol seeds of the wave nucleation: precomputed | stream (needs --seed-method sobol)", QStringList() << "precomputed" << "stream");
     addOpt("wave_peak_fraction", "Probability", "float", "frac", "0.20", "Solid volume fraction where nucleation rate peaks in [0, 1]");
     addOpt("wave_end_fraction", "Probability", "float", "frac", "0.60", "Solid volume fraction where 100% of nuclei are placed in [0, 1]");
     addOpt("wave_coefficient", "Probability", "float", "val", "0.1", "Rate coefficient for wave nucleation kinetics");
@@ -1278,6 +1282,14 @@ bool Commandline_Parser::applyParameter(const QString& key, const QString& value
         float v = 0.0f;
         if (!parseFloat(v)) return false;
         params->setWaveEndFraction(v);
+        return true;
+    }
+
+    if (normKey == "wave_seed_mode") {
+        const QString m = value.trimmed().toLower();
+        if (m != "precomputed" && m != "stream")
+            return setErr(QString("Option wave_seed_mode expects 'precomputed' or 'stream'; got \"%1\"").arg(value));
+        params->setWaveSeedMode(m);
         return true;
     }
 
@@ -2146,6 +2158,7 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
     if (parser.isSet("initial_nuclei"))          if (!applyCliOption("initial_nuclei", parser.value("initial_nuclei"))) return false;
     if (parser.isSet("wave_peak_fraction"))      if (!applyCliOption("wave_peak_fraction", parser.value("wave_peak_fraction"))) return false;
     if (parser.isSet("wave_end_fraction"))       if (!applyCliOption("wave_end_fraction", parser.value("wave_end_fraction"))) return false;
+    if (parser.isSet("wave_seed_mode"))          if (!applyCliOption("wave_seed_mode", parser.value("wave_seed_mode"))) return false;
     if (parser.isSet("wave_coefficient"))        if (!applyCliOption("wave_coefficient", parser.value("wave_coefficient"))) return false;
 
     if (parser.isSet("material"))                if (!applyCliOption("material", parser.value("material"))) return false;

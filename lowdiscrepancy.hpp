@@ -7,6 +7,9 @@
 //   qmc::seedPoints      - n points in [0,1)^3: scrambled Sobol + periodic
 //                          Gaussian jitter (controlled dispersion)
 //   qmc::seedVoxels      - the same mapped to a size^3 voxel grid, unique voxels
+//   qmc::SeedStream      - the same voxel sequence one draw at a time (for seeds
+//                          that appear gradually, e.g. a nucleation wave)
+//   qmc::seedPlaneCells  - 2D version for a thin film: unique cells of one face
 //
 // Dispersion control (sigma, in units of the mean seed spacing d = n^(-1/3)):
 //   sigma = 0    -> pure scrambled Sobol (most uniform, lowest grain-size scatter)
@@ -173,34 +176,105 @@ inline std::vector<std::array<double, 3>> seedPoints(int n, uint64_t seed, doubl
     return pts;
 }
 
+// The sequence behind seedVoxels, one voxel at a time: scrambled Sobol plus the
+// periodic Gaussian jitter, O(1) per draw. Draws are NOT checked for uniqueness
+// (two draws may fall in one voxel); the caller decides what to do with a repeat.
+//
+// `scaleCount` sets the jitter amplitude, sigma * scaleCount^(-1/3), i.e. the
+// number of seeds the whole structure will have, not the number drawn so far.
+// A prefix of the stream is itself evenly spread (the point of a Sobol
+// sequence), so seeds can be taken as they are needed - for example while a
+// nucleation wave runs - and the set stays uniform at every moment.
+class SeedStream {
+public:
+    SeedStream(int scaleCount, int size, uint64_t seed, double sigma)
+        : size_(size),
+          amp_(sigma * std::cbrt(1.0 / (scaleCount > 0 ? scaleCount : 1))),
+          sob_(3, true, seed),
+          rng_(seed ^ 0x9E3779B97F4A7C15ULL)
+    {
+        if (size < 1) throw std::invalid_argument("qmc::SeedStream: size must be >= 1");
+        if (sigma < 0) throw std::invalid_argument("qmc::SeedStream: sigma must be >= 0");
+    }
+
+    std::array<int, 3> next()
+    {
+        const auto p = sob_.next();
+        std::array<int, 3> v{};
+        for (int d = 0; d < 3; ++d) {
+            double x = p[d] + (amp_ > 0 ? amp_ * gauss_(rng_) : 0.0);
+            x -= std::floor(x);
+            int k = static_cast<int>(x * size_);
+            v[d] = (k >= size_) ? size_ - 1 : k;
+        }
+        return v;
+    }
+
+private:
+    int size_;
+    double amp_;
+    Sobol sob_;
+    std::mt19937_64 rng_;
+    std::normal_distribution<double> gauss_{0.0, 1.0};
+};
+
 // n seeds as unique voxel indices on a size^3 grid. Collisions (two seeds in one
 // voxel) are replaced by further points of the same sequence, so the result is
 // still deterministic. Throws if n > size^3.
-inline std::vector<std::array<int, 3>> seedVoxels(int n, int size, uint64_t seed, double sigma)
+// scaleCount > 0 ties the jitter amplitude to that many seeds instead of n: the
+// result is then the first n unique voxels of the stream of a scaleCount-seed
+// structure (a prefix of seedVoxels(scaleCount, ...) with the same seed/sigma).
+inline std::vector<std::array<int, 3>> seedVoxels(int n, int size, uint64_t seed, double sigma,
+                                                  int scaleCount = 0)
 {
     if (static_cast<long long>(n) > static_cast<long long>(size) * size * size)
         throw std::invalid_argument("qmc::seedVoxels: more seeds than voxels");
     std::vector<std::array<int, 3>> out;
+    if (n <= 0) return out;
     std::set<std::tuple<int, int, int>> used;
-    // generate in growing batches from one sequence; the jitter amplitude is
-    // tied to the requested n, not to the batch length
-    const double amp = sigma * std::cbrt(1.0 / n);
-    Sobol sob(3, true, seed);
+    // one sequence; the jitter amplitude is tied to the requested count, not to
+    // the number of draws
+    SeedStream stream(scaleCount > 0 ? scaleCount : n, size, seed, sigma);
+    const long long maxDraws = 64LL * n + 1024;
+    for (long long draw = 0; static_cast<int>(out.size()) < n; ++draw) {
+        if (draw >= maxDraws)
+            throw std::runtime_error("qmc::seedVoxels: could not place all seeds");
+        const auto v = stream.next();
+        if (used.insert({v[0], v[1], v[2]}).second) out.push_back(v);
+    }
+    return out;
+}
+
+// n seeds as unique cells of a size x size plane (a thin film: all seeds on one face of
+// the cube), by a scrambled 2D Sobol sequence with the same periodic Gaussian jitter as
+// seedVoxels; sigma is in units of the mean seed spacing on the plane, n^(-1/2).
+// Collisions are replaced by further points of the sequence. Throws if n > size^2.
+// Returns (u, v) in [0, size); the caller maps them onto the two axes of the plane.
+inline std::vector<std::array<int, 2>> seedPlaneCells(int n, int size, uint64_t seed, double sigma)
+{
+    if (static_cast<long long>(n) > static_cast<long long>(size) * size)
+        throw std::invalid_argument("qmc::seedPlaneCells: more seeds than cells of the plane");
+    if (sigma < 0) throw std::invalid_argument("qmc::seedPlaneCells: sigma must be >= 0");
+    std::vector<std::array<int, 2>> out;
+    if (n <= 0) return out;
+    std::set<std::pair<int, int>> used;
+    const double amp = sigma * std::sqrt(1.0 / n);
+    Sobol sob(2, true, seed);
     std::mt19937_64 rng(seed ^ 0x9E3779B97F4A7C15ULL);
     std::normal_distribution<double> gauss(0.0, 1.0);
     const long long maxDraws = 64LL * n + 1024;
     for (long long draw = 0; static_cast<int>(out.size()) < n; ++draw) {
         if (draw >= maxDraws)
-            throw std::runtime_error("qmc::seedVoxels: could not place all seeds");
+            throw std::runtime_error("qmc::seedPlaneCells: could not place all seeds");
         const auto p = sob.next();
-        std::array<int, 3> v{};
-        for (int d = 0; d < 3; ++d) {
+        std::array<int, 2> c{};
+        for (int d = 0; d < 2; ++d) {
             double x = p[d] + (amp > 0 ? amp * gauss(rng) : 0.0);
             x -= std::floor(x);
             int k = static_cast<int>(x * size);
-            v[d] = (k >= size) ? size - 1 : k;
+            c[d] = (k >= size) ? size - 1 : k;
         }
-        if (used.insert({v[0], v[1], v[2]}).second) out.push_back(v);
+        if (used.insert({c[0], c[1]}).second) out.push_back(c);
     }
     return out;
 }

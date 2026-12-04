@@ -741,17 +741,21 @@ Window {
                             ScrollBar.vertical.policy: ScrollBar.AsNeeded
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
+                            // The parameter blocks and the seed placement scroll together
+                            Column {
+                            width: parent.width
+                            spacing: 0
+
                             DynamicParamBlock {
                                 id: dataParamsBlock
                                 width: parent.width
                             }
-                        }
 
                         // Placement of the initial crystallization seeds.
                         // Composite builds its fibers on a lattice and has none.
                         Item {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: visible ? seedColumn.implicitHeight + 10 : 0
+                            width: parent.width
+                            height: visible ? seedColumn.implicitHeight + 10 : 0
                             visible: comboBox.currentIndex !== -1 && Parameters.algorithm !== "Composite"
 
                             Column {
@@ -823,6 +827,8 @@ Window {
                                 }
                             }
                         }
+                            }   // Column
+                        }       // ScrollView
 
                         Item {
                             Layout.fillWidth: true

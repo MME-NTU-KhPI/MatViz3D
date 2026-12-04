@@ -133,7 +133,8 @@ int Parent_Algorithm::Sobol_Generate_Points(int currentPoints)
 {
     std::vector<std::array<int, 3>> pts;
     try {
-        pts = qmc::seedVoxels(currentPoints, numCubes, Parameters::seed, Parameters::seed_sigma);
+        pts = qmc::seedVoxels(currentPoints, numCubes, Parameters::seed, Parameters::seed_sigma,
+                              m_sobolScaleCount);
     } catch (const std::exception& e) {
         qWarning() << "Sobol seed generation failed:" << e.what();
         return 0;
@@ -148,6 +149,22 @@ int Parent_Algorithm::Sobol_Generate_Points(int currentPoints)
         }
     }
     return placed;
+}
+
+void Parent_Algorithm::logSeedMethod(int seedCount) const
+{
+    if (Parameters::seed_method == Parameters::Sobol) {
+        qInfo().noquote()
+            << QString("[Seeds] Sobol: ON (scrambled Sobol, sigma = %1, seed = %2), %3 seeds")
+                   .arg(Parameters::seed_sigma, 0, 'f', 2)
+                   .arg(Parameters::seed)
+                   .arg(seedCount);
+    } else {
+        qInfo().noquote()
+            << QString("[Seeds] Sobol: OFF (random seeds, seed = %1), %2 seeds")
+                   .arg(Parameters::seed)
+                   .arg(seedCount);
+    }
 }
 
 void Parent_Algorithm::Thin_Layer_Generate_Points(int currentPoints)
@@ -196,6 +213,26 @@ void Parent_Algorithm::Thin_Layer_Generate_Points(int currentPoints)
     const int target = std::min(currentPoints, maxVoxels);
 
     int placed = 0;
+
+    // Sobol: scrambled 2D sequence on the plane (u, v); the random loop below only tops up
+    if (Parameters::seed_method == Parameters::Sobol)
+    {
+        try {
+            const auto cells = qmc::seedPlaneCells(target, numCubes, Parameters::seed, Parameters::seed_sigma);
+            for (const auto& cell : cells)
+            {
+                const Coordinate c = makeCoord(cell[0], cell[1]);
+                if (voxels[c.x][c.y][c.z] == 0)
+                {
+                    birthGrain(c.x, c.y, c.z);
+                    placed++;
+                }
+            }
+        } catch (const std::exception& e) {
+            qWarning() << "Sobol thin film seed generation failed:" << e.what();
+        }
+    }
+
     int maxRetries = target * 100 + 1000;
     std::uniform_int_distribution<int> dist(0, numCubes - 1);
     while (placed < target && maxRetries-- > 0)
@@ -325,6 +362,10 @@ void Parent_Algorithm::Initialization(bool isWaveGeneration)
     }
     file << "x,y,z,color\n";
     Random_Generate_Points(currentPoints);
+    logSeedMethod(static_cast<int>(seedPoints.size()));
+    if (flags.isThinLayer && Parameters::seed_method == Parameters::Sobol)
+        qInfo().noquote() << QString("[Seeds] thin film: seeds on the %1 plane from a 2D Sobol sequence")
+                                 .arg(m_layerDirection.trimmed().toUpper());
     if (flags.isThinLayer)
     {
         numColors = static_cast<int>(seedPoints.size());

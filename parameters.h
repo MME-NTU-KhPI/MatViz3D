@@ -220,6 +220,10 @@ class Parameters : public QObject
     Q_PROPERTY(bool   is_wave_generation  READ getIsWaveGeneration   WRITE setIsWaveGeneration   NOTIFY isWaveGenerationChanged)
     Q_PROPERTY(double wave_peak_fraction  READ getWavePeakFraction   WRITE setWavePeakFraction   NOTIFY wavePeakFractionChanged)
     Q_PROPERTY(double wave_end_fraction   READ getWaveEndFraction    WRITE setWaveEndFraction    NOTIFY waveEndFractionChanged)
+    // Probability wave nucleation with seed_method = Sobol: "Precomputed" = all seed points are
+    // generated at the start and taken in order (an occupied one moves to the nearest free
+    // voxel); "Stream" = points are drawn one by one and occupied ones are skipped.
+    Q_PROPERTY(QString wave_seed_mode     READ getWaveSeedMode       WRITE setWaveSeedMode       NOTIFY waveSeedModeChanged)
     Q_PROPERTY(unsigned int num_rnd_loads READ getNumRndLoads        WRITE setNumRndLoads        NOTIFY numRndLoadsChanged)
     Q_PROPERTY(QString polycrystall_neighborhood READ getPolycrystallNeighborhood WRITE setPolycrystallNeighborhood NOTIFY polycrystallNeighborhoodChanged)
 
@@ -644,6 +648,8 @@ public:
     Q_INVOKABLE void setIsWaveGeneration(bool value);
     Q_INVOKABLE void setWavePeakFraction(double value);
     Q_INVOKABLE void setWaveEndFraction(double value);
+    QString getWaveSeedMode() const { return wave_seed_mode; }
+    Q_INVOKABLE void setWaveSeedMode(const QString& value);
     Q_INVOKABLE void setNumRndLoads(unsigned int value);
 
     static void resetDefaults();
@@ -688,6 +694,7 @@ public:
     static bool is_wave_generation;
     static double wave_peak_fraction;
     static double wave_end_fraction;
+    static QString wave_seed_mode;
     static QString prob_preset;
     static QString polycrystall_neighborhood;
     static QString prob_matrix_mode;
@@ -833,6 +840,7 @@ signals:
     void isWaveGenerationChanged();
     void wavePeakFractionChanged();
     void waveEndFractionChanged();
+    void waveSeedModeChanged();
 
     void minkowskiPChanged();
     void isPeriodicChanged();

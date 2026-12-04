@@ -206,6 +206,7 @@ void DLCA::Initialization(bool /*isWaveGeneration*/)
     }
 
     int successfully_placed = 0;
+    logSeedMethod(numColors);
 
     // Sobol: point i seeds aggregate i + 1 (the points are unique voxels)
     std::vector<std::array<int, 3>> sobolPts;

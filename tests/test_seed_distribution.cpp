@@ -1,8 +1,11 @@
 #include "test_seed_distribution.h"
 #include <QTest>
 #include <QDebug>
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 #include <memory>
 #include <set>
 #include <tuple>
@@ -148,6 +151,29 @@ void TestSeedDistribution::testSeedVoxelsUniqueAndDeterministic()
 
         QVERIFY(qmc::seedVoxels(n, size, 7, sigma) == a);
         QVERIFY(qmc::seedVoxels(n, size, 8, sigma) != a);
+    }
+}
+
+void TestSeedDistribution::testSeedStreamAndScaleCount()
+{
+    const int n = 200;
+    const int size = 16;
+    for (double sigma : {0.0, 0.3, 1.0}) {
+        // the unique voxels of the stream are exactly seedVoxels
+        qmc::SeedStream stream(n, size, 7, sigma);
+        std::set<std::tuple<int, int, int>> seen;
+        std::vector<std::array<int, 3>> fromStream;
+        while (static_cast<int>(fromStream.size()) < n) {
+            const auto v = stream.next();
+            if (seen.insert({v[0], v[1], v[2]}).second) fromStream.push_back(v);
+        }
+        QVERIFY(fromStream == qmc::seedVoxels(n, size, 7, sigma));
+
+        // the first k seeds of an n-seed structure are a prefix of its n seeds
+        const auto all = qmc::seedVoxels(n, size, 7, sigma);
+        const auto head = qmc::seedVoxels(30, size, 7, sigma, n);
+        QCOMPARE(static_cast<int>(head.size()), 30);
+        QVERIFY(std::equal(head.begin(), head.end(), all.begin()));
     }
 }
 

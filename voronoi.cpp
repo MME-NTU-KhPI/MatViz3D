@@ -292,6 +292,7 @@ void Voronoi::Initialization(bool /*isWaveGeneration*/)
     const long long capacity = static_cast<long long>(numCubes) * numCubes * numCubes;
     const int target = static_cast<int>(std::min<long long>(numColors, capacity));
 
+    logSeedMethod(target);
     if (Parameters::seed_method == Parameters::Sobol)
         Sobol_Generate_Points(target);
 

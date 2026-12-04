@@ -3,6 +3,9 @@
 #include "parameters.h"
 #include "parent_algorithm.h"
 #include "polycrystall.h"
+#include "lowdiscrepancy.hpp"
+#include <set>
+#include <utility>
 
 namespace {
 
@@ -121,6 +124,48 @@ void TestPolycrystallSeeding::testSurfaceSeedingSixFaces()
             QVERIFY(pt.x >= 0 && pt.x < size);
             QVERIFY(pt.y >= 0 && pt.y < size);
             QVERIFY(pt.z >= 0 && pt.z < size);
+        }
+    }
+}
+
+void TestPolycrystallSeeding::testThinFilmSobol()
+{
+    const short int size = 16;
+    const int points = 40;
+    Parameters::seed_method = Parameters::Sobol;
+    Parameters::seed_sigma = 0.3;
+
+    // the starting plane of every direction, and which two axes (u, v) run along it
+    struct Face { const char* dir; int axis; int coord; };
+    const Face faces[] = { {"+Z", 2, 0}, {"-Z", 2, size - 1}, {"+X", 0, 0},
+                           {"-X", 0, size - 1}, {"+Y", 1, 0}, {"-Y", 1, size - 1} };
+
+    const auto cells = qmc::seedPlaneCells(points, size, Parameters::seed, Parameters::seed_sigma);
+    QCOMPARE(static_cast<int>(cells.size()), points);
+    std::set<std::pair<int, int>> distinct;
+    for (const auto& c : cells) {
+        QVERIFY(c[0] >= 0 && c[0] < size && c[1] >= 0 && c[1] < size);
+        distinct.insert({c[0], c[1]});
+    }
+    QCOMPARE(static_cast<int>(distinct.size()), points);
+    QVERIFY(cells == qmc::seedPlaneCells(points, size, Parameters::seed, Parameters::seed_sigma));
+
+    for (const auto& f : faces) {
+        TestableParentAlgorithm algo(size, points);
+        algo.flags.isThinLayer = true;
+        algo.m_layerDirection = QString::fromLatin1(f.dir);
+        algo.Thin_Layer_Generate_Points(points);
+
+        // exactly the Sobol cells, in order, on the starting plane
+        QCOMPARE(static_cast<int>(algo.seedPoints.size()), points);
+        for (int i = 0; i < points; ++i) {
+            const auto& p = algo.seedPoints[i];
+            const int coord = f.axis == 0 ? p.x : (f.axis == 1 ? p.y : p.z);
+            QCOMPARE(coord, f.coord);
+            const int u = f.axis == 0 ? p.y : p.x;
+            const int v = f.axis == 2 ? p.y : p.z;
+            QCOMPARE(u, cells[i][0]);
+            QCOMPARE(v, cells[i][1]);
         }
     }
 }

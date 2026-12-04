@@ -284,7 +284,23 @@ void Probability_Algorithm::Initialization(bool isWaveGeneration)
     flags.isPeriodicStructure = flags.isPeriodicStructure || Parameters::instance()->getIsPeriodic();
     flags.isWaveGeneration    = isWaveGeneration || Parameters::is_wave_generation;
 
+    // Sobol with a nucleation wave: the jitter is tied to the final number of nuclei, so
+    // the nuclei of step 0 are the first points of the sequence the wave goes on with.
+    m_waveSeedSource  = WaveSeedSource::None;
+    m_waveSeedList.clear();
+    m_waveSeedNext    = 0;
+    m_waveStream.reset();
+    m_waveStreamDraws = 0;
+    m_waveSeedMoved   = 0;
+    m_waveSeedSkipped = 0;
+    const bool sobolWave = flags.isWaveGeneration && !flags.isThinLayer
+                           && Parameters::seed_method == Parameters::Sobol;
+    m_sobolScaleCount = sobolWave ? numColors : 0;
+
     Parent_Algorithm::Initialization(flags.isWaveGeneration);
+    m_sobolScaleCount = 0;
+    if (sobolWave)
+        prepareWaveSeeds();
     run_start = std::chrono::steady_clock::now();
     m_history.clear();
     IterationNumber = 0;
@@ -324,9 +340,119 @@ void Probability_Algorithm::Initialization(bool isWaveGeneration)
                .arg(Parameters::ellipse_order, 0, 'g', 3)
                .arg(Parameters::stefan_number, 0, 'g', 3)
                .arg(flags.isPeriodicStructure ? ", periodic" : "")
-               .arg(flags.isWaveGeneration ? QString(", wave nucl (peak=%1, end=%2)")
+               .arg(flags.isWaveGeneration ? QString(", wave nucl (peak=%1, end=%2%3)")
                                                  .arg(Parameters::wave_peak_fraction, 0, 'f', 2)
-                                                 .arg(Parameters::wave_end_fraction, 0, 'f', 2) : "");
+                                                 .arg(Parameters::wave_end_fraction, 0, 'f', 2)
+                                                 .arg(m_waveSeedSource == WaveSeedSource::Precomputed ? ", Sobol seeds: precomputed"
+                                                      : m_waveSeedSource == WaveSeedSource::Stream ? ", Sobol seeds: stream"
+                                                      : "") : "");
+}
+
+// Sobol seeds for the nuclei that appear after step 0 (see the members' comment in the header).
+void Probability_Algorithm::prepareWaveSeeds()
+{
+    const long long capacity = static_cast<long long>(numCubes) * numCubes * numCubes;
+    if (numColors > capacity) {
+        qWarning() << "[Probability] Sobol wave seeds: more nuclei than voxels, using random nuclei";
+        return;
+    }
+    const bool stream = Parameters::wave_seed_mode.compare("Stream", Qt::CaseInsensitive) == 0;
+    try {
+        if (stream) {
+            m_waveStream = std::make_unique<qmc::SeedStream>(numColors, numCubes, Parameters::seed,
+                                                             Parameters::seed_sigma);
+            // go past the points the nuclei of step 0 were placed on (the first unique
+            // voxels of this very sequence), so the wave continues where they end
+            std::set<std::tuple<int, int, int>> seen;
+            long long guard = 64LL * numColors + 1024;
+            while (seen.size() < seedPoints.size() && guard-- > 0) {
+                const auto p = m_waveStream->next();
+                seen.insert({p[0], p[1], p[2]});
+            }
+            m_waveSeedSource = WaveSeedSource::Stream;
+        } else {
+            m_waveSeedList = qmc::seedVoxels(numColors, numCubes, Parameters::seed, Parameters::seed_sigma);
+            // the nuclei of step 0 are the first points of this list (same sequence and jitter)
+            m_waveSeedNext = std::min(seedPoints.size(), m_waveSeedList.size());
+            m_waveSeedSource = WaveSeedSource::Precomputed;
+        }
+    } catch (const std::exception& e) {
+        qWarning() << "[Probability] Sobol wave seeds failed:" << e.what() << "- using random nuclei";
+        m_waveSeedSource = WaveSeedSource::None;
+        m_waveSeedList.clear();
+        m_waveStream.reset();
+    }
+}
+
+// The free voxel closest (Euclidean, minimum image when periodic) to `from`.
+bool Probability_Algorithm::nearestFreeVoxel(const Coordinate& from, Coordinate& out) const
+{
+    const int n = numCubes;
+    const bool periodic = flags.isPeriodicStructure;
+    long long bestD2 = -1;
+    for (int r = 1; r <= n; ++r) {
+        // every voxel of the shell r is at least r away: nothing closer is left to find
+        if (bestD2 >= 0 && static_cast<long long>(r) * r > bestD2)
+            break;
+        for (int dx = -r; dx <= r; ++dx) {
+            for (int dy = -r; dy <= r; ++dy) {
+                const bool faceXY = (std::abs(dx) == r || std::abs(dy) == r);
+                const int stepZ = faceXY ? 1 : 2 * r;      // inside the shell only dz = -r, +r
+                for (int dz = -r; dz <= r; dz += stepZ) {
+                    int x = from.x + dx, y = from.y + dy, z = from.z + dz;
+                    if (periodic) {
+                        x = ((x % n) + n) % n;
+                        y = ((y % n) + n) % n;
+                        z = ((z % n) + n) % n;
+                    } else if (x < 0 || x >= n || y < 0 || y >= n || z < 0 || z >= n) {
+                        continue;
+                    }
+                    if (voxels[x][y][z] != 0) continue;
+                    const long long d2 = static_cast<long long>(dx) * dx + static_cast<long long>(dy) * dy
+                                         + static_cast<long long>(dz) * dz;
+                    if (bestD2 < 0 || d2 < bestD2) {
+                        bestD2 = d2;
+                        out = {x, y, z};
+                    }
+                }
+            }
+        }
+    }
+    return bestD2 >= 0;
+}
+
+// Next nucleus of the wave from the Sobol sequence; false = none (use the random fallback).
+bool Probability_Algorithm::nextSobolNucleus(Coordinate& out)
+{
+    if (m_waveSeedSource == WaveSeedSource::Precomputed) {
+        if (m_waveSeedNext >= m_waveSeedList.size())
+            return false;
+        const auto& p = m_waveSeedList[m_waveSeedNext++];
+        const Coordinate c{p[0], p[1], p[2]};
+        if (voxels[c.x][c.y][c.z] == 0) {
+            out = c;
+            return true;
+        }
+        if (nearestFreeVoxel(c, out)) {
+            ++m_waveSeedMoved;
+            return true;
+        }
+        return false;   // no free voxel at all
+    }
+    if (m_waveSeedSource == WaveSeedSource::Stream && m_waveStream) {
+        // free voxels are the rule, so a few draws are enough; the cap only keeps a
+        // nearly full grid from looping
+        for (int tries = 0; tries < 4096; ++tries) {
+            const auto p = m_waveStream->next();
+            ++m_waveStreamDraws;
+            if (voxels[p[0]][p[1]][p[2]] == 0) {
+                out = {p[0], p[1], p[2]};
+                return true;
+            }
+            ++m_waveSeedSkipped;
+        }
+    }
+    return false;
 }
 
 unsigned int Probability_Algorithm::computeThermodynamicCap(unsigned int counter_max)
@@ -760,6 +886,16 @@ int Probability_Algorithm::nucleateWave(unsigned int counter_max, QString& logIn
     int placed = 0;
     for (int p = 0; p < toCreate; ++p)
     {
+        // Sobol: the next point of the sequence (precomputed list or stream)
+        if (m_waveSeedSource != WaveSeedSource::None) {
+            Coordinate sc{};
+            if (nextSobolNucleus(sc)) {
+                birthGrain(sc.x, sc.y, sc.z);
+                placed++;
+                continue;
+            }
+        }
+
         bool success = false;
         for (int retry = 0; retry < 30; ++retry)
         {
@@ -821,6 +957,16 @@ bool Probability_Algorithm::getDone() const
 
 void Probability_Algorithm::CleanUp()
 {
+    if (m_waveSeedSource == WaveSeedSource::Precomputed) {
+        qInfo().noquote() << QString("[Probability] Sobol wave seeds (precomputed): %1 points used, %2 moved to the nearest free voxel")
+                                 .arg(m_waveSeedNext).arg(m_waveSeedMoved);
+    } else if (m_waveSeedSource == WaveSeedSource::Stream) {
+        qInfo().noquote() << QString("[Probability] Sobol wave seeds (stream): %1 points drawn, %2 skipped (voxel already taken)")
+                                 .arg(m_waveStreamDraws).arg(m_waveSeedSkipped);
+    }
+    m_waveSeedSource = WaveSeedSource::None;
+    m_waveSeedList.clear();
+    m_waveStream.reset();
     saveSeeds();
     const QString dir = Parameters::working_directory.isEmpty() ? "." : Parameters::working_directory;
     if (numCubes > 0 && filled_voxels > 0) {
@@ -948,6 +1094,13 @@ static std::vector<ParamField> probabilitySchema()
         { "wave_peak_fraction",  "Nucl peak (solid frac)", ParamField::Double, 0.20, 0.01, 0.90, {}, "main" },
         { "wave_end_fraction",   "Nucl end (solid frac)",  ParamField::Double, 0.60, 0.05, 0.95, {}, "main" },
     };
+
+    // How the Sobol seed method places the nuclei of the wave (the seed method itself is the
+    // "Seed distribution" switch of the main window); only shown while the wave is on
+    ParamField waveSeedField{ "wave_seed_mode", "Sobol wave seeds", ParamField::Enum, "Precomputed", {}, {},
+                              { "Precomputed", "Stream" }, "main" };
+    waveSeedField.visibleIf = "is_wave_generation";
+    s.push_back(waveSeedField);
 
     s.push_back(materialParamField());
 
