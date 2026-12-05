@@ -132,6 +132,9 @@ void StressAnalysisController::setFftGpu(bool on)
 {
     if (Parameters::fft_gpu == on) return;
     Parameters::instance()->setFftGpu(on);
+    // the last solve's backend no longer says where the next one runs
+    m_solverBackend.clear();
+    m_cpuAlert.clear();
     emit backendChanged();
 }
 
