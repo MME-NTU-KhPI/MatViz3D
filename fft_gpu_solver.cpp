@@ -30,7 +30,10 @@ constexpr int kCheckEvery = 10;   // CG steps between two reads of the scalars o
 constexpr int kOuterRounds = 12;  // refinement rounds
 constexpr double kInnerTol = 1e-3;    // the most a correction is asked to reduce its right side by
 constexpr double kFloatFloor = 1e-5;  // the tightest tolerance a single-precision CG run is given
+constexpr int kRoundSteps = 2000;     // CG steps of one round at most: a badly conditioned cell (the continuous scheme on
+                                      // pores) stalls in single precision, a fresh round from the true residual goes on
 constexpr double kVoidNu = 0.3;
+constexpr double kTableContrast = 1e-3;   // softest / stiffest C11 from which the Nyquist modes take the projector table
 
 // ---------------------------------------------------------------------------------------------------------------
 // The kernels. The host puts the sizes in front as defines (N, N3, LINES, WG, GROUPS, PAIRS, FIELDS), the constant
@@ -194,11 +197,21 @@ int add_projection(float d0, float d1, float d2, float wgt, float P[6][6])
 
 // The compatibility projection of every Fourier mode, in place, times `scale` (1 / N3 for the inverse transform):
 // g = d (x) (tau d) + (tau d) (x) d - (d . tau . d) d (x) d, d the unit wave vector (rotated: rs = sin, rc = cos;
-// continuous: rs = the frequency, rc = 1); 0 where it vanishes. A mode with a Nyquist index takes the mean of its
-// own projection and its mirror mode's (the mirror of index k is N - k, and the Nyquist index is its own mirror, so
-// with the continuous wave vector the two differ): the operator is then real and even, as the two loads sharing a
-// complex field need, and equals what the CPU solver applies by taking the real part of the inverse transform.
-__kernel void project(__global cf* w, __global const float* rs, __global const float* rc, float scale)
+// continuous: rs = the frequency, rc = 1); 0 where it vanishes. A mode with a Nyquist index (the mirror of index k
+// is N - k, the Nyquist index is its own mirror): with the rotated wave vector the mode's projection equals its
+// mirror's; with the continuous one (QTABLE 1) the mode takes the orthogonal projector onto the range of the mean
+// of the two, precomputed on the host (qn, 36 floats per slot, see nyquistSlot()) - real and even, as the two loads
+// sharing a complex field need; used for cells without a soft phase, where it has the CPU's solution (see
+// nyquistTable() and solveBatch()); a porous cell keeps the mean of the two projections (QTABLE 0).
+int nyquist_slot(int ix, int iy, int iz)
+{
+    const int h = N / 2;
+    if (ix == h) return iy * N + iz;
+    if (iy == h) return N * N + iz * N + ix;
+    return 2 * N * N + iy * N + ix;
+}
+
+__kernel void project(__global cf* w, __global const float* rs, __global const float* rc, __global const float* qn, float scale)
 {
     const int m = get_global_id(0);
     if (m >= N3) return;
@@ -208,11 +221,16 @@ __kernel void project(__global cf* w, __global const float* rs, __global const f
     for (int i = 0; i < 6; ++i)
         for (int j = 0; j < 6; ++j) P[i][j] = 0.0f;
     const int nyq = (N % 2 == 0) && (2 * ix == N || 2 * iy == N || 2 * iz == N);
-    const float wgt = nyq ? 0.5f * scale : scale;
-    int any = add_projection(rs[ix] * rc[iy] * rc[iz], rc[ix] * rs[iy] * rc[iz], rc[ix] * rc[iy] * rs[iz], wgt, P);
-    if (nyq) {
-        const int jx = (N - ix) % N, jy = (N - iy) % N, jz = (N - iz) % N;
-        any += add_projection(rs[jx] * rc[jy] * rc[jz], rc[jx] * rs[jy] * rc[jz], rc[jx] * rc[jy] * rs[jz], wgt, P);
+    int any = 0;
+    if (QTABLE && nyq) {
+        __global const float* q = qn + (size_t)nyquist_slot(ix, iy, iz) * 36;
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j) {
+                P[i][j] = scale * q[i * 6 + j];
+                if (P[i][j] != 0.0f) any = 1;
+            }
+    } else {
+        any = add_projection(rs[ix] * rc[iy] * rc[iz], rc[ix] * rs[iy] * rc[iz], rc[ix] * rc[iy] * rs[iz], scale, P);
     }
     if (!any) {
         for (int f = 0; f < FIELDS; ++f) w[(size_t)f * F + m] = (cf)(0.0f, 0.0f);
@@ -428,7 +446,7 @@ struct Context {
     cl_command_queue queue = nullptr;
     size_t maxWorkGroup = 0;
     std::mutex solving;                       // one solve at a time
-    std::map<std::pair<int, int>, Program> programs;   // by grid size and pairs of loads, built at the first solve
+    std::map<std::array<int, 3>, Program> programs;   // by grid size, pairs of loads and Nyquist table, built at the first solve
 };
 
 std::string deviceText(const Api* cl, cl_device_id d, cl_device_info what)
@@ -580,7 +598,7 @@ std::string number(double v)
 }
 
 
-std::string generatedSource(int n, int pairs, int lines, int wg, int groups)
+std::string generatedSource(int n, int pairs, int qtable, int lines, int wg, int groups)
 {
     std::string s;
     s += "#define N " + std::to_string(n) + "\n";
@@ -590,6 +608,7 @@ std::string generatedSource(int n, int pairs, int lines, int wg, int groups)
     s += "#define GROUPS " + std::to_string(groups) + "\n";
     s += "#define PAIRS " + std::to_string(pairs) + "\n";
     s += "#define FIELDS " + std::to_string(6 * pairs) + "\n";
+    s += "#define QTABLE " + std::to_string(qtable) + "\n";
     for (int r : { 5, 7 }) {
         std::string cs = "__constant float COS" + std::to_string(r) + "[" + std::to_string(r) + "] = {";
         std::string sn = "__constant float SIN" + std::to_string(r) + "[" + std::to_string(r) + "] = {";
@@ -617,9 +636,9 @@ std::string generatedSource(int n, int pairs, int lines, int wg, int groups)
 
 // Builds the kernels for grid n and `pairs` pairs of loads (once per combination). The work-group size is lowered
 // when a kernel cannot take it.
-Program& program(Context& c, int n, int pairs)
+Program& program(Context& c, int n, int pairs, int qtable)
 {
-    const std::pair<int, int> key(n, pairs);
+    const std::array<int, 3> key{ n, pairs, qtable };
     auto it = c.programs.find(key);
     if (it != c.programs.end()) return it->second;
     const Api* cl = c.cl;
@@ -642,7 +661,7 @@ Program& program(Context& c, int n, int pairs)
         p.lines = lines;
         p.wg = wg;
         p.groups = int(std::min<size_t>(128, std::max<size_t>(1, (n3 + size_t(wg) - 1) / size_t(wg))));
-        const std::string src = generatedSource(n, pairs, lines, wg, p.groups);
+        const std::string src = generatedSource(n, pairs, qtable, lines, wg, p.groups);
         const char* text = src.c_str();
         const size_t length = src.size();
         cl_int err = CL_SUCCESS;
@@ -691,6 +710,129 @@ Program& program(Context& c, int n, int pairs)
     throw std::runtime_error("the GPU cannot run the solver's kernels with work-groups of 32 or more");
 }
 
+// o = G(d) : t for one mode (Mandel components, d not normalised); false when d vanishes
+bool projectMode(double d0, double d1, double d2, const cd t[6], cd o[6])
+{
+    const double q2 = d0 * d0 + d1 * d1 + d2 * d2;
+    if (q2 == 0.0) return false;
+    const double u = 1.0 / std::sqrt(q2);
+    d0 *= u; d1 *= u; d2 *= u;
+    const double h = 1.0 / std::sqrt(2.0), r2 = std::sqrt(2.0);
+    const cd t00 = t[0], t11 = t[1], t22 = t[2], t12 = h * t[3], t02 = h * t[4], t01 = h * t[5];
+    const cd m0 = d0 * t00 + d1 * t01 + d2 * t02;
+    const cd m1 = d0 * t01 + d1 * t11 + d2 * t12;
+    const cd m2 = d0 * t02 + d1 * t12 + d2 * t22;
+    const cd q = d0 * m0 + d1 * m1 + d2 * m2;
+    o[0] = 2.0 * d0 * m0 - (d0 * d0) * q;
+    o[1] = 2.0 * d1 * m1 - (d1 * d1) * q;
+    o[2] = 2.0 * d2 * m2 - (d2 * d2) * q;
+    o[3] = r2 * (d1 * m2 + d2 * m1 - (d1 * d2) * q);
+    o[4] = r2 * (d0 * m2 + d2 * m0 - (d0 * d2) * q);
+    o[5] = r2 * (d0 * m1 + d1 * m0 - (d0 * d1) * q);
+    return true;
+}
+
+// The orthogonal projector onto the range of the symmetric 6 x 6 matrix M (Mandel), by cyclic Jacobi: the
+// eigenvectors whose eigenvalue is above 1e-9 of the largest.
+void rangeProjector(double M[6][6], double Q[6][6])
+{
+    double V[6][6] = {};
+    for (int i = 0; i < 6; ++i) V[i][i] = 1.0;
+    for (int sweep = 0; sweep < 30; ++sweep) {
+        double off = 0.0;
+        for (int i = 0; i < 6; ++i)
+            for (int j = i + 1; j < 6; ++j) off += M[i][j] * M[i][j];
+        if (off < 1e-30) break;
+        for (int pp = 0; pp < 6; ++pp)
+            for (int q = pp + 1; q < 6; ++q) {
+                if (std::abs(M[pp][q]) < 1e-300) continue;
+                const double th = 0.5 * (M[q][q] - M[pp][pp]) / M[pp][q];
+                const double t = (th >= 0.0 ? 1.0 : -1.0) / (std::abs(th) + std::sqrt(th * th + 1.0));
+                const double c = 1.0 / std::sqrt(t * t + 1.0), sn = t * c;
+                for (int k = 0; k < 6; ++k) {
+                    const double a = M[k][pp], b = M[k][q];
+                    M[k][pp] = c * a - sn * b;
+                    M[k][q] = sn * a + c * b;
+                }
+                for (int k = 0; k < 6; ++k) {
+                    const double a = M[pp][k], b = M[q][k];
+                    M[pp][k] = c * a - sn * b;
+                    M[q][k] = sn * a + c * b;
+                }
+                for (int k = 0; k < 6; ++k) {
+                    const double a = V[k][pp], b = V[k][q];
+                    V[k][pp] = c * a - sn * b;
+                    V[k][q] = sn * a + c * b;
+                }
+            }
+    }
+    double top = 0.0;
+    for (int i = 0; i < 6; ++i) top = std::max(top, std::abs(M[i][i]));
+    for (int i = 0; i < 6; ++i)
+        for (int j = 0; j < 6; ++j) {
+            double acc = 0.0;
+            for (int k = 0; k < 6; ++k)
+                if (std::abs(M[k][k]) > 1e-9 * top) acc += V[i][k] * V[j][k];
+            Q[i][j] = acc;
+        }
+}
+
+
+// Slot of a mode with a Nyquist index in the table of nyquistTable() (as the kernel's nyquist_slot()); 3 n^2 slots.
+size_t nyquistSlot(int ix, int iy, int iz, int n)
+{
+    const int h = n / 2;
+    if (ix == h) return size_t(iy) * size_t(n) + size_t(iz);
+    if (iy == h) return size_t(n) * size_t(n) + size_t(iz) * size_t(n) + size_t(ix);
+    return 2 * size_t(n) * size_t(n) + size_t(iy) * size_t(n) + size_t(ix);
+}
+
+/**
+ * The projector of every mode with a Nyquist index for the continuous wave vector on an even grid: 36 numbers per
+ * slot (Mandel, row-major). The CPU solver takes the real part of the inverse transform, which at such a mode
+ * applies M = (G(d) + G(d')) / 2, d' the wave vector of the mirror mode; M is symmetric and positive semi-definite
+ * but not a projection, and the conjugate gradients on G C e = b need thousands of steps on it in double precision
+ * and do not converge in single precision (a porous octet cell at 32^3: 3 000 - 15 000 steps on the CPU). Its null
+ * space is that of Q, the orthogonal projector onto its range, so M C (E + e) = 0 and Q C (E + e) = 0 have the same
+ * solutions e in the range of Q - which is where the CPU's iterates live. With Q the operator is a projection again,
+ * symmetric positive definite on its range, and converges like any other mode. Only for dense cells: the range of Q
+ * holds strains that are not compatible, which a cell with a soft void leans on (see solveBatch()).
+ */
+std::vector<double> nyquistTable(int n, const std::vector<double>& rs, const std::vector<double>& rc)
+{
+    std::vector<double> out(3 * size_t(n) * size_t(n) * 36, 0.0);
+    if (n % 2 != 0) return out;
+    const int h = n / 2;
+    auto fill = [&](int ix, int iy, int iz) {
+        const int jx = (n - ix) % n, jy = (n - iy) % n, jz = (n - iz) % n;
+        const double a0 = rs[size_t(ix)] * rc[size_t(iy)] * rc[size_t(iz)], a1 = rc[size_t(ix)] * rs[size_t(iy)] * rc[size_t(iz)],
+                     a2 = rc[size_t(ix)] * rc[size_t(iy)] * rs[size_t(iz)];
+        const double b0 = rs[size_t(jx)] * rc[size_t(jy)] * rc[size_t(jz)], b1 = rc[size_t(jx)] * rs[size_t(jy)] * rc[size_t(jz)],
+                     b2 = rc[size_t(jx)] * rc[size_t(jy)] * rs[size_t(jz)];
+        double M[6][6], Q[6][6];
+        for (int c = 0; c < 6; ++c) {
+            cd t[6] = {}, o[6], o2[6];
+            t[c] = 1.0;
+            if (!projectMode(a0, a1, a2, t, o)) std::fill(o, o + 6, cd(0.0));
+            if (!projectMode(b0, b1, b2, t, o2)) std::fill(o2, o2 + 6, cd(0.0));
+            for (int r = 0; r < 6; ++r) M[r][c] = 0.5 * (o[r].real() + o2[r].real());
+        }
+        for (int r = 0; r < 6; ++r)
+            for (int c = r + 1; c < 6; ++c) M[r][c] = M[c][r] = 0.5 * (M[r][c] + M[c][r]);
+        rangeProjector(M, Q);
+        double* q = out.data() + nyquistSlot(ix, iy, iz, n) * 36;
+        for (int r = 0; r < 6; ++r)
+            for (int c = 0; c < 6; ++c) q[r * 6 + c] = Q[r][c];
+    };
+    for (int a = 0; a < n; ++a)
+        for (int b = 0; b < n; ++b) {
+            fill(h, a, b);
+            if (b != h) fill(b, h, a);
+            if (a != h && b != h) fill(b, a, h);
+        }
+    return out;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The operator in double precision on the CPU, for the right side and the true residual of the refinement: the
 // same equations with fft_homog.hpp's FFT. Vectors in the layout of the GPU (6 x pairs complex fields, the loads in
@@ -698,10 +840,11 @@ Program& program(Context& c, int n, int pairs)
 // ---------------------------------------------------------------------------------------------------------------
 class CpuOperator {
 public:
+    /// nyq: the projectors of the Nyquist modes (nyquistTable(), continuous wave vector on an even grid), else null
     CpuOperator(int n, int pairs, const int32_t* phase, const std::vector<Mat6>& lib, const std::vector<double>& rs,
-                const std::vector<double>& rc)
+                const std::vector<double>& rc, const std::vector<double>* nyq)
         : n_(n), pairs_(pairs), fields_(6 * pairs), n3_(size_t(n) * size_t(n) * size_t(n)), phase_(phase), lib_(lib),
-          rs_(rs), rc_(rc), work_(size_t(6 * pairs), std::vector<cd>(n3_))
+          rs_(rs), rc_(rc), nyq_(nyq), work_(size_t(6 * pairs), std::vector<cd>(n3_))
     {
     }
 
@@ -748,91 +891,19 @@ public:
         projectWork(out);
     }
 
-    /// out = the part of x in the range of the operator's projection (the zero-mean compatible strains; at a mode
-    /// with a Nyquist index the orthogonal projector onto the range of the averaged projection, see projectWork)
+    /// out = G : x, the part of x in the range of the operator's projection (the zero-mean compatible strains)
     void project(const std::vector<cf>& x, std::vector<cd>& out)
     {
         for (int f = 0; f < fields_; ++f)
             for (size_t v = 0; v < n3_; ++v) work_[size_t(f)][v] = cd(x[size_t(f) * n3_ + v]);
-        projectWork(out, true);
+        projectWork(out);
     }
 
 private:
-    // o = G(d) : t for one mode (Mandel components, d not normalised); false when d vanishes
-    static bool projectMode(double d0, double d1, double d2, const cd t[6], cd o[6])
-    {
-        const double q2 = d0 * d0 + d1 * d1 + d2 * d2;
-        if (q2 == 0.0) return false;
-        const double u = 1.0 / std::sqrt(q2);
-        d0 *= u; d1 *= u; d2 *= u;
-        const double h = 1.0 / std::sqrt(2.0), r2 = std::sqrt(2.0);
-        const cd t00 = t[0], t11 = t[1], t22 = t[2], t12 = h * t[3], t02 = h * t[4], t01 = h * t[5];
-        const cd m0 = d0 * t00 + d1 * t01 + d2 * t02;
-        const cd m1 = d0 * t01 + d1 * t11 + d2 * t12;
-        const cd m2 = d0 * t02 + d1 * t12 + d2 * t22;
-        const cd q = d0 * m0 + d1 * m1 + d2 * m2;
-        o[0] = 2.0 * d0 * m0 - (d0 * d0) * q;
-        o[1] = 2.0 * d1 * m1 - (d1 * d1) * q;
-        o[2] = 2.0 * d2 * m2 - (d2 * d2) * q;
-        o[3] = r2 * (d1 * m2 + d2 * m1 - (d1 * d2) * q);
-        o[4] = r2 * (d0 * m2 + d2 * m0 - (d0 * d2) * q);
-        o[5] = r2 * (d0 * m1 + d1 * m0 - (d0 * d1) * q);
-        return true;
-    }
-
-    // The orthogonal projector onto the range of the symmetric 6 x 6 matrix M (Mandel), by cyclic Jacobi: the
-    // eigenvectors whose eigenvalue is above 1e-9 of the largest.
-    static void rangeProjector(double M[6][6], double Q[6][6])
-    {
-        double V[6][6] = {};
-        for (int i = 0; i < 6; ++i) V[i][i] = 1.0;
-        for (int sweep = 0; sweep < 30; ++sweep) {
-            double off = 0.0;
-            for (int i = 0; i < 6; ++i)
-                for (int j = i + 1; j < 6; ++j) off += M[i][j] * M[i][j];
-            if (off < 1e-30) break;
-            for (int pp = 0; pp < 6; ++pp)
-                for (int q = pp + 1; q < 6; ++q) {
-                    if (std::abs(M[pp][q]) < 1e-300) continue;
-                    const double th = 0.5 * (M[q][q] - M[pp][pp]) / M[pp][q];
-                    const double t = (th >= 0.0 ? 1.0 : -1.0) / (std::abs(th) + std::sqrt(th * th + 1.0));
-                    const double c = 1.0 / std::sqrt(t * t + 1.0), sn = t * c;
-                    for (int k = 0; k < 6; ++k) {
-                        const double a = M[k][pp], b = M[k][q];
-                        M[k][pp] = c * a - sn * b;
-                        M[k][q] = sn * a + c * b;
-                    }
-                    for (int k = 0; k < 6; ++k) {
-                        const double a = M[pp][k], b = M[q][k];
-                        M[pp][k] = c * a - sn * b;
-                        M[q][k] = sn * a + c * b;
-                    }
-                    for (int k = 0; k < 6; ++k) {
-                        const double a = V[k][pp], b = V[k][q];
-                        V[k][pp] = c * a - sn * b;
-                        V[k][q] = sn * a + c * b;
-                    }
-                }
-        }
-        double top = 0.0;
-        for (int i = 0; i < 6; ++i) top = std::max(top, std::abs(M[i][i]));
-        for (int i = 0; i < 6; ++i)
-            for (int j = 0; j < 6; ++j) {
-                double acc = 0.0;
-                for (int k = 0; k < 6; ++k)
-                    if (std::abs(M[k][k]) > 1e-9 * top) acc += V[i][k] * V[j][k];
-                Q[i][j] = acc;
-            }
-    }
-
-    // The fields in work_ -> G applied in Fourier space -> out. A mode with a Nyquist index takes the mean of its own
-    // projection and its mirror mode's, as the GPU's kernel and (through the real part) the CPU solver do. With the
-    // continuous wave vector that mean is not itself a projection, so for `range` (cleaning a correction) such a mode
-    // takes the orthogonal projector onto its range instead: a correction then keeps exactly what the operator can
-    // reach, and the answer stays in the space the CPU solver's conjugate gradients work in (a 40^3 carbon / epoxy
-    // cell: fields 3e-5 off the CPU's with the mean, 6e-8 on an odd grid where there is no Nyquist index). For the
-    // rotated scheme and every other mode the two are the same projection.
-    void projectWork(std::vector<cd>& out, bool range = false)
+    // The fields in work_ -> G applied in Fourier space -> out, as the GPU's kernel does it: a mode with a Nyquist
+    // index takes the table's projector (continuous wave vector, see nyquistTable()) or, for the rotated wave vector,
+    // the mean of its own projection and its mirror's, which are the same.
+    void projectWork(std::vector<cd>& out)
     {
         const long long n3 = static_cast<long long>(n3_);
         for (auto& f : work_) ffth::fft3d(f, n_, n_, n_, true);
@@ -842,6 +913,19 @@ private:
         for (long long m = 0; m < n3; ++m) {
             const int ix = int(m % n), iy = int((m / n) % n), iz = int(m / (static_cast<long long>(n) * n));
             const bool nyq = n % 2 == 0 && (2 * ix == n || 2 * iy == n || 2 * iz == n);
+            if (nyq && nyq_) {
+                const double* Q = nyq_->data() + nyquistSlot(ix, iy, iz, n) * 36;
+                for (int p = 0; p < pairs_; ++p) {
+                    cd t[6];
+                    for (int c = 0; c < 6; ++c) t[c] = work_[size_t(p * 6 + c)][size_t(m)];
+                    for (int r = 0; r < 6; ++r) {
+                        cd acc = 0.0;
+                        for (int c = 0; c < 6; ++c) acc += Q[r * 6 + c] * t[c];
+                        work_[size_t(p * 6 + r)][size_t(m)] = scale * acc;
+                    }
+                }
+                continue;
+            }
             const double a0 = rs_[size_t(ix)] * rc_[size_t(iy)] * rc_[size_t(iz)];
             const double a1 = rc_[size_t(ix)] * rs_[size_t(iy)] * rc_[size_t(iz)];
             const double a2 = rc_[size_t(ix)] * rc_[size_t(iy)] * rs_[size_t(iz)];
@@ -849,29 +933,6 @@ private:
             const double b0 = rs_[size_t(jx)] * rc_[size_t(jy)] * rc_[size_t(jz)];
             const double b1 = rc_[size_t(jx)] * rs_[size_t(jy)] * rc_[size_t(jz)];
             const double b2 = rc_[size_t(jx)] * rc_[size_t(jy)] * rs_[size_t(jz)];
-            if (nyq && range) {
-                double M[6][6], Q[6][6];
-                for (int c = 0; c < 6; ++c) {
-                    cd t[6] = {}, o[6], o2[6];
-                    t[c] = 1.0;
-                    if (!projectMode(a0, a1, a2, t, o)) std::fill(o, o + 6, cd(0.0));
-                    if (!projectMode(b0, b1, b2, t, o2)) std::fill(o2, o2 + 6, cd(0.0));
-                    for (int r = 0; r < 6; ++r) M[r][c] = 0.5 * (o[r].real() + o2[r].real());
-                }
-                for (int r = 0; r < 6; ++r)
-                    for (int c = r + 1; c < 6; ++c) M[r][c] = M[c][r] = 0.5 * (M[r][c] + M[c][r]);
-                rangeProjector(M, Q);
-                for (int p = 0; p < pairs_; ++p) {
-                    cd t[6];
-                    for (int c = 0; c < 6; ++c) t[c] = work_[size_t(p * 6 + c)][size_t(m)];
-                    for (int r = 0; r < 6; ++r) {
-                        cd acc = 0.0;
-                        for (int c = 0; c < 6; ++c) acc += Q[r][c] * t[c];
-                        work_[size_t(p * 6 + r)][size_t(m)] = scale * acc;
-                    }
-                }
-                continue;
-            }
             for (int p = 0; p < pairs_; ++p) {
                 cd t[6], o[6], o2[6];
                 for (int c = 0; c < 6; ++c) t[c] = work_[size_t(p * 6 + c)][size_t(m)];
@@ -897,6 +958,7 @@ private:
     const int32_t* phase_;
     const std::vector<Mat6>& lib_;
     std::vector<double> rs_, rc_;
+    const std::vector<double>* nyq_;
     std::vector<std::vector<cd>> work_;
 };
 
@@ -921,7 +983,7 @@ std::array<double, 6> norms2(const std::vector<cd>& a, size_t n3, int pairs)
 class GpuRun {
 public:
     GpuRun(Context& c, Program& p, int n, const int32_t* phase, const std::vector<float>& lib,
-           const std::vector<double>& rs, const std::vector<double>& rc)
+           const std::vector<double>& rs, const std::vector<double>& rc, const std::vector<float>& nyq)
         : c_(c), p_(p), cl_(c.cl), n_(n), fields_(6 * p.pairs), n3_(size_t(n) * size_t(n) * size_t(n))
     {
         const size_t bytes = size_t(fields_) * n3_ * sizeof(cf);
@@ -942,10 +1004,12 @@ public:
         std::vector<float> fs(rs.begin(), rs.end()), fc(rc.begin(), rc.end());
         rs_ = buffer(fs.size() * sizeof(float), fs.data());
         rc_ = buffer(fc.size() * sizeof(float), fc.data());
+        const float none = 0.0f;
+        qn_ = nyq.empty() ? buffer(sizeof(float), &none) : buffer(nyq.size() * sizeof(float), nyq.data());
 
         const float scale = float(1.0 / double(n3_));
         arg(p.stress, 0, pv_); arg(p.stress, 1, w_); arg(p.stress, 2, ph_); arg(p.stress, 3, lib_);
-        arg(p.project, 0, w_); arg(p.project, 1, rs_); arg(p.project, 2, rc_); value(p.project, 3, scale);
+        arg(p.project, 0, w_); arg(p.project, 1, rs_); arg(p.project, 2, rc_); arg(p.project, 3, qn_); value(p.project, 4, scale);
         arg(p.fft, 0, w_); arg(p.fft, 1, tw_);
         arg(p.start, 0, w_); arg(p.start, 1, r_); arg(p.start, 2, pv_); arg(p.start, 3, x_);
         arg(p.updateXR, 0, x_); arg(p.updateXR, 1, r_); arg(p.updateXR, 2, pv_); arg(p.updateXR, 3, w_);
@@ -960,7 +1024,7 @@ public:
 
     ~GpuRun()
     {
-        for (cl_mem m : { x_, r_, pv_, w_, partial_, st_, ph_, lib_, tw_, rs_, rc_ })
+        for (cl_mem m : { x_, r_, pv_, w_, partial_, st_, ph_, lib_, tw_, rs_, rc_, qn_ })
             if (m) cl_->ReleaseMemObject(m);
     }
 
@@ -1088,7 +1152,7 @@ private:
     int n_, fields_;
     size_t n3_;
     cl_mem x_ = nullptr, r_ = nullptr, pv_ = nullptr, w_ = nullptr, partial_ = nullptr, st_ = nullptr, ph_ = nullptr,
-           lib_ = nullptr, tw_ = nullptr, rs_ = nullptr, rc_ = nullptr;
+           lib_ = nullptr, tw_ = nullptr, rs_ = nullptr, rc_ = nullptr, qn_ = nullptr;
 };
 
 // Host memory of one chunk of loads: seven double-precision vectors and two single-precision ones of 6 x pairs fields.
@@ -1105,15 +1169,16 @@ constexpr size_t kHostBudget = size_t(3) << 30;
  * refinement on the CPU. Fills those entries of `out`. Returns false when cancelled.
  */
 bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::vector<float>& libf, double contrast,
-                const std::vector<double>& rs, const std::vector<double>& rc, const LoadProgress& progress,
+                const std::vector<double>& rs, const std::vector<double>& rc, const std::vector<double>* nyq,
+                const std::vector<float>& nyqf, const LoadProgress& progress,
                 const std::atomic<bool>* cancel, BatchResult& out)
 {
     const int n = bt.n;
     const int pairs = (count + 1) / 2;
     const size_t n3 = size_t(n) * size_t(n) * size_t(n);
     std::vector<Vec6> loads(bt.loads.begin() + first, bt.loads.begin() + first + count);
-    Program& prog = program(c, n, pairs);
-    GpuRun gpu(c, prog, n, bt.phase, libf, rs, rc);
+    Program& prog = program(c, n, pairs, nyq ? 1 : 0);
+    GpuRun gpu(c, prog, n, bt.phase, libf, rs, rc, nyqf);
 
     // Rounds of: the residual in double precision on the CPU -> conjugate gradients in single precision on the GPU
     // for the correction -> e += correction and the true residual b - A e in double precision. The first round goes
@@ -1132,7 +1197,7 @@ bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::ve
     // rounds of 2 500 steps that gained a factor 2). When a projected round gains less than a factor 2 on a load, that
     // load takes the correction as the GPU gave it, and the later rounds do the same - the scheme of the PyTorch
     // solver, which reproduces the dataset to 0.003 % on such cells.
-    CpuOperator cpu(n, pairs, bt.phase, bt.materials, rs, rc);
+    CpuOperator cpu(n, pairs, bt.phase, bt.materials, rs, rc, nyq);
     std::vector<cd> b, res, eOld, resOld, d;
     cpu.applyUniform(loads, b);
     for (cd& v : b) v = -v;
@@ -1218,7 +1283,7 @@ bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::ve
                                  before[size_t(l)] * double(st[ST_REL + l]));
             return !(cancel && cancel->load());
         };
-        if (!gpu.cg(inner, bt.maxIter - mostIters(), tick, innerRel, its)) return false;
+        if (!gpu.cg(inner, std::min(kRoundSteps, bt.maxIter - mostIters()), tick, innerRel, its)) return false;
         for (int l = 0; l < count; ++l) total[size_t(l)] += its[size_t(l)];
         ++rounds;
         gpu.readX(xf);
@@ -1407,6 +1472,21 @@ BatchResult solveBatch(const Batch& bt, const LoadProgress& progress, const std:
         for (int i = 0; i < 6; ++i)
             for (int j = 0; j < 6; ++j) libf[k * 36 + size_t(i * 6 + j)] = float(bt.materials[k][size_t(i)][size_t(j)]);
 
+    // The projectors of the Nyquist modes for the continuous wave vector on an even grid, for cells without a soft
+    // phase. The projector's range holds strains of those modes that are not compatible; with a soft void the
+    // solution leans on them (an octet cell at 32^3 with a 1e-4 void: C 13 times the CPU's, a negative energy share),
+    // while the CPU's conjugate gradients barely move along them (the averaged projection is nearly zero there). On
+    // dense cells the two are the same solution (Cu polycrystal: C within 5e-12, 27 CG steps against 352 with the
+    // mean; carbon / epoxy: fields within 9e-8, 133 steps against 1 492). A porous cell keeps the mean, the CPU's own
+    // operator - badly conditioned with the continuous scheme, so it may not converge in single precision and then
+    // goes to the CPU (the rotated scheme is the one for pores).
+    std::vector<double> nyq;
+    std::vector<float> nyqf;
+    if (!bt.rotated && n % 2 == 0 && contrast >= kTableContrast) {
+        nyq = nyquistTable(n, rs, rc);
+        nyqf.assign(nyq.begin(), nyq.end());
+    }
+
     out.meanStress.assign(size_t(count), Vec6{});
     out.strain.assign(size_t(count), {});
     out.residual.assign(size_t(count), 0.0);
@@ -1417,7 +1497,7 @@ BatchResult solveBatch(const Batch& bt, const LoadProgress& progress, const std:
     try {
         for (int first = 0; first < count; first += per) {
             const int k = std::min(per, count - first);
-            if (!solveChunk(c, bt, first, k, libf, contrast, rs, rc, progress, cancel, out)) {
+            if (!solveChunk(c, bt, first, k, libf, contrast, rs, rc, nyq.empty() ? nullptr : &nyq, nyqf, progress, cancel, out)) {
                 out.cancelled = true;
                 out.seconds = elapsed();
                 out.strain.clear();

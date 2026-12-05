@@ -143,7 +143,7 @@ static void attachGpu(StressAnalysisFFT& sa, FFTSolverSession& session, int N)
             b.loads = q.loads;
             b.rotated = q.rotated;
             b.tol = q.tol;
-            b.maxIter = q.max_iter;
+            b.maxIter = std::max(q.max_iter, 10000);   // a CG step on the GPU costs milliseconds; the cap of 1000 is the CPU's
             b.softPhase = 0;          // grain id 0 is the void
             b.keepStrain = true;
             fftgpu::LoadProgress progress;
