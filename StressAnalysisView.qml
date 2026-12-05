@@ -114,6 +114,49 @@ Window {
                 Label { text: qsTr("Solver:"); color: "#CFCECE"; font.family: montserrat.name; font.pixelSize: 15 }
                 RadioButton { id: fftRadio;   text: qsTr("FFT");   checked: true; font.family: inter.name }
                 RadioButton { id: ansysRadio; text: qsTr("ANSYS"); font.family: inter.name }
+                CheckBox {
+                    id: gpuBox
+                    visible: fftRadio.checked
+                    enabled: ctrl.gpuAvailable && !ctrl.isRunning
+                    checked: ctrl.fftGpu && ctrl.gpuAvailable
+                    onToggled: ctrl.fftGpu = checked
+                    text: ctrl.gpuAvailable ? qsTr("GPU (%1)").arg(ctrl.gpuDevice) : qsTr("GPU: none")
+                    font.family: inter.name
+                    ToolTip.visible: hovered
+                    ToolTip.text: ctrl.gpuAvailable
+                                  ? qsTr("Solve the FFT load cases on the graphics card (OpenCL). Off: the CPU.")
+                                  : qsTr("No GPU for the FFT solver: %1").arg(ctrl.gpuDevice)
+                }
+            }
+
+            // Where the running / last FFT solve runs: the GPU's name, or a red block with the reason it is on the CPU.
+            Label {
+                visible: fftRadio.checked && ctrl.solverBackend.length > 0
+                text: qsTr("FFT on the GPU: %1").arg(ctrl.solverBackend)
+                color: "#81c784"; font.pixelSize: 12; font.family: inter.name
+            }
+            Rectangle {
+                visible: fftRadio.checked && ctrl.cpuAlert.length > 0 && ctrl.fftGpu && ctrl.gpuAvailable
+                Layout.fillWidth: true
+                implicitHeight: cpuAlertText.implicitHeight + 16
+                radius: 4
+                color: "#3b1f1f"
+                border.color: "#ef5350"
+                Label {
+                    id: cpuAlertText
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    text: qsTr("Not on the GPU: %1. The CPU solves it.").arg(ctrl.cpuAlert)
+                    color: "#ef5350"; font.bold: true; font.pixelSize: 12; font.family: inter.name
+                    wrapMode: Text.WordWrap
+                }
+            }
+            Label {
+                visible: fftRadio.checked && ctrl.cpuAlert.length > 0 && !(ctrl.fftGpu && ctrl.gpuAvailable)
+                text: qsTr("FFT on the CPU: %1").arg(ctrl.cpuAlert)
+                color: "#969696"; font.pixelSize: 12; font.family: inter.name
+                wrapMode: Text.WordWrap
+                Layout.fillWidth: true
             }
 
             // ── Mode ─────────────────────────────────────────────────────

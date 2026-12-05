@@ -1,11 +1,13 @@
 #ifndef FFT_GPU_SOLVER_H
 #define FFT_GPU_SOLVER_H
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 /**
  * The stiffness of a solid / void voxel cell on the GPU: the six unit loads of
@@ -68,8 +70,62 @@ Device device();
 /// Grid sizes the FFT kernels take: n = 2^a 3^b 5^c 7^d from 2 to 1024.
 bool supportedSize(int n);
 
-/// GPU memory one solve of an n^3 cell takes (four vectors of 36 fields of n^3 floats).
-size_t bytesNeeded(int n);
+/// GPU memory one solve of an n^3 cell takes with `loads` loads at once (four vectors of 12 floats per voxel per
+/// pair of loads, and the phase of every voxel).
+size_t bytesNeeded(int n, int loads = 6);
+
+using Mat6 = std::array<std::array<double, 6>, 6>;
+using Vec6 = std::array<double, 6>;
+
+/**
+ * Any number of load cases on a cell of any number of phases: the general form the Stress Analysis window
+ * uses (polycrystals with a rotated stiffness per grain, composites of several constituents, porous cells).
+ *
+ * Same equations as FFTHomogenizer's CG scheme (fft_homog.hpp): strain = E + e, e the zero-mean compatible
+ * fluctuation, conjugate gradients on G : C : e = -G : C : E, G the compatibility projection of the chosen
+ * discretization - Willot's rotated wave vector or the continuous one of Moulinec-Suquet. For the continuous
+ * one the projection of a mode with a Nyquist index is averaged with its mirror mode, which is what taking the
+ * real part of the inverse transform does in the CPU solver, so both converge to the same strain field.
+ */
+struct Batch {
+    int n = 0;
+    const int32_t* phase = nullptr;   ///< n^3 phase indices into `materials`, index (iz * n + iy) * n + ix
+    std::vector<Mat6> materials;      ///< Mandel stiffness per phase (Pa), components xx, yy, zz, yz, xz, xy
+    std::vector<Vec6> loads;          ///< 1..6 macro strains, Mandel components
+    bool rotated = true;              ///< Willot's rotated scheme, else the continuous Green operator
+    double tol = 1e-5;                ///< per load: |b - A e| / |b| < tol
+    int maxIter = 10000;              ///< CG steps per load, refinement included
+    /// Refine in double precision on the CPU when the softest phase present is below this share of the
+    /// stiffest (C11 against C11): a porous cell with a 1e-6 void. Above it one single-precision run is enough.
+    double refineBelowContrast = 1e-5;
+    int softPhase = -1;               ///< phase whose share of the strain energy is reported apart (the void), -1 none
+    bool keepStrain = true;           ///< return the strain field of every load
+};
+
+struct BatchResult {
+    bool ok = false;
+    bool cancelled = false;
+    std::string error;
+    std::vector<Vec6> meanStress;              ///< per load, Mandel, Pa (the mean over the whole cell)
+    std::vector<std::vector<float>> strain;    ///< per load: total strain E + e, 6 Mandel components of n^3, c * n^3 + v
+    std::vector<double> residual;              ///< per load |b - A e| / |b|
+    std::vector<int> iterations;               ///< per load CG steps
+    std::vector<double> softShare;             ///< per load share of the strain energy outside `softPhase`
+    bool converged = false;
+    int refinements = 0;
+    double seconds = 0.0;
+    std::string device;
+};
+
+/// Per load: (load, CG steps so far, relative residual estimate). Called every ten steps from the solving thread.
+using LoadProgress = std::function<void(int load, int steps, double residual)>;
+
+/**
+ * Solves the loads of `batch`, up to six at once (two per complex field). Memory: when the six do not fit the GPU
+ * or 3 GB of host memory together, they are solved two at a time. `cancel` ends the solve within ten CG steps.
+ */
+BatchResult solveBatch(const Batch& batch, const LoadProgress& progress = LoadProgress(),
+                       const std::atomic<bool>* cancel = nullptr);
 
 struct Problem {
     int n = 0;

@@ -17,6 +17,7 @@ private slots:
     void testStopping();
     void testCompare();
     void testGpuSolveEqualsTheCpuSolve();
+    void testGpuBatchInTheSession();
 };
 
 #endif // TEST_CELLSTIFFNESS_H

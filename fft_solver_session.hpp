@@ -32,6 +32,7 @@
 #pragma once
 #include "fft_homog.hpp"
 #include "matviz_homog.hpp"     // mvh::cubic_grain_mandel, mvh::Mat6
+#include <algorithm>
 #include <array>
 #include <vector>
 #include <cstdint>
@@ -41,6 +42,7 @@
 #include <complex>
 #include <stdexcept>
 #include <functional>
+#include <string>
 
 namespace fftsa {
 
@@ -235,6 +237,66 @@ public:
         finish_init(void_eta * void_C11);
     }
 
+    // --- An outside solver for batches of loads (the GPU) ---------------------
+    //  When one is set, every load case goes to it instead of the CPU
+    //  homogenizer: a single load is solved alone, and once the six unit
+    //  loads have been solved together (prepare_unit_fields(), which
+    //  computeCompliance() calls) every later load is their superposition --
+    //  exact for this linear problem up to the tolerance of the six solves,
+    //  which is what makes the 150 + 300 loads of a dataset build cheap. The
+    //  solver gets the grid, the per-voxel phase (= grain id), the per-grain
+    //  Mandel stiffness and Mandel macro strains, and returns per load the
+    //  total strain field (Mandel, component-major c * N + voxel). When it
+    //  fails the session drops it, keeps the reason (batch_failure()), calls
+    //  on_fallback and goes on with the CPU homogenizer. Pure C++: the GPU
+    //  code itself lives outside this header (stressanalysis_fft.cpp).
+    struct BatchRequest {
+        int n = 0;
+        const std::vector<int>* phase = nullptr;
+        const std::vector<Mat6>* lib = nullptr;
+        std::vector<ffth::Vec6> loads;            // Mandel macro strains
+        bool rotated = false;                     // Willot's discretization, else continuous
+        double tol = 1e-5;
+        int max_iter = 1000;
+        std::function<void(int, int, double)> on_iter;   // (load, iteration, residual)
+    };
+    struct BatchAnswer {
+        bool ok = false;
+        std::string error, device;
+        std::vector<ffth::Vec6> mean_stress;          // per load, Mandel
+        std::vector<std::vector<float>> strain;       // per load, Mandel, c * N + voxel
+        std::vector<int> iterations;
+        std::vector<double> residual;
+    };
+    using BatchSolver = std::function<BatchAnswer(const BatchRequest&)>;
+    void set_batch_solver(BatchSolver s, std::function<void(const std::string&)> on_fallback = nullptr) {
+        batch_ = std::move(s);
+        on_fallback_ = std::move(on_fallback);
+    }
+    bool batch_active() const { return static_cast<bool>(batch_); }
+    const std::string& batch_device() const { return batch_device_; }
+    const std::string& batch_failure() const { return batch_failure_; }
+
+    // Solves the six unit Mandel strains together on the batch solver and keeps
+    // their strain fields, so that every later load case is a superposition.
+    // on_iter gets (load 0..5, iteration, residual). False when there is no
+    // batch solver or it failed (then the CPU homogenizer takes over).
+    bool prepare_unit_fields(const std::function<void(int, int, double)>& on_iter = nullptr) {
+        if (!batch_) return false;
+        if (!units_.empty()) return true;
+        BatchRequest q = batch_request();
+        for (int k = 0; k < 6; ++k) { ffth::Vec6 e{}; e.fill(0.0); e[k] = 1.0; q.loads.push_back(e); }
+        q.on_iter = on_iter;
+        BatchAnswer a = batch_(q);
+        if (!a.ok || a.strain.size() != 6) { drop_batch(a.error.empty() ? std::string("no answer") : a.error); return false; }
+        batch_device_ = a.device;
+        units_ = std::move(a.strain);
+        unit_iters_ = a.iterations;
+        unit_res_ = a.residual;
+        return true;
+    }
+    bool has_unit_fields() const { return !units_.empty(); }
+
     // Solver controls (forwarded to the FFT homogenizer).
     void set_tolerance(double t)  { tol_ = t; }
     void set_max_iters(int it)    { maxit_ = it; }
@@ -288,6 +350,11 @@ public:
     //  averages solid-only and then scales).
     StepResult solveLoadCase(const Vec6& macro_strain_pipeline,
                              const std::function<void(int, double)>& onIter = nullptr) {
+        last_from_batch_ = false;
+        if (batch_) {
+            StepResult rb;
+            if (solve_on_batch(macro_strain_pipeline, onIter, rb)) return rb;
+        }
         ensure_solver_built();
 
         const ffth::Vec6 E = strain_pipeline_to_mandel(macro_strain_pipeline);
@@ -439,6 +506,14 @@ public:
         StepResult r = solveLoadCase(macro_strain_pipeline, onIter);
         voxel_strain_eng.clear();
         voxel_strain_eng.reserve(r.voxel_idx.size());
+        if (last_from_batch_) {
+            for (int p : r.voxel_idx) {
+                ffth::Vec6 em;
+                for (int c = 0; c < 6; ++c) em[c] = last_strain_[static_cast<std::size_t>(c) * N_ + static_cast<std::size_t>(p)];
+                voxel_strain_eng.push_back(strain_mandel_to_engineering(em));
+            }
+            return r;
+        }
         const std::vector<std::complex<double>>* ec[6];
         for (int c = 0; c < 6; ++c) ec[c] = &H_->strain_component(c);
         for (int p : r.voxel_idx) {
@@ -454,7 +529,7 @@ public:
     //  produced by e_j.  Then S = C^{-1}.  Returns false if C is singular.
     bool computeCompliance(double S_out[6][6], double C_out[6][6] = nullptr,
                            int* total_iters = nullptr) {
-        ensure_solver_built();
+        if (!prepare_unit_fields()) ensure_solver_built();
         Mat6 C{}; for (auto& row : C) row.fill(0.0);
         int itsum = 0;
         for (int j = 0; j < 6; ++j) {
@@ -506,6 +581,83 @@ private:
                 local_cs_[g][k] = static_cast<float>(orient_[g][k]);
     }
 
+    BatchRequest batch_request() const {
+        BatchRequest q;
+        q.n = nx_;
+        q.phase = &grain_;
+        q.lib = &lib_;
+        q.rotated = disc_ == ffth::FFTHomogenizer::Discretization::Rotated;
+        q.tol = tol_;
+        q.max_iter = maxit_;
+        return q;
+    }
+
+    void drop_batch(const std::string& why) {
+        batch_ = nullptr;
+        batch_failure_ = why;
+        units_.clear();
+        if (on_fallback_) on_fallback_(why);
+    }
+
+    // One load case on the batch solver (alone, or the superposition of the
+    // unit fields when they are there); false when the solver failed.
+    bool solve_on_batch(const Vec6& macro_strain_pipeline, const std::function<void(int, double)>& onIter, StepResult& r) {
+        if (nx_ != ny_ || nx_ != nz_) { drop_batch("the GPU solver takes cubic grids only"); return false; }
+        const ffth::Vec6 E = strain_pipeline_to_mandel(macro_strain_pipeline);
+        last_strain_.assign(6 * N_, 0.0);
+        if (!units_.empty()) {
+            int it = 0; double err = 0.0;
+            for (int k = 0; k < 6; ++k) {
+                if (E[k] == 0.0) continue;
+                const std::vector<float>& u = units_[static_cast<std::size_t>(k)];
+                for (std::size_t i = 0; i < 6 * N_; ++i) last_strain_[i] += E[k] * static_cast<double>(u[i]);
+                it = std::max(it, unit_iters_[static_cast<std::size_t>(k)]);
+                err = std::max(err, unit_res_[static_cast<std::size_t>(k)]);
+            }
+            r.iterations = it;
+            r.error = err;
+        } else {
+            BatchRequest q = batch_request();
+            q.loads.push_back(E);
+            if (onIter) q.on_iter = [&onIter](int, int i, double e) { onIter(i, e); };
+            BatchAnswer a = batch_(q);
+            if (!a.ok || a.strain.size() != 1) { drop_batch(a.error.empty() ? std::string("no answer") : a.error); return false; }
+            batch_device_ = a.device;
+            const std::vector<float>& u = a.strain[0];
+            for (std::size_t i = 0; i < 6 * N_; ++i) last_strain_[i] = static_cast<double>(u[i]);
+            r.iterations = a.iterations.empty() ? 0 : a.iterations[0];
+            r.error = a.residual.empty() ? 0.0 : a.residual[0];
+        }
+        // stress = C(grain) : strain per voxel; the macro stress is the mean over all voxels (voids too), as in
+        // the CPU path
+        r.macro_strain = macro_strain_pipeline;
+        r.voxel_stress.reserve(N_);
+        r.voxel_grain.reserve(N_);
+        r.voxel_idx.reserve(N_);
+        double sum[6] = {0, 0, 0, 0, 0, 0};
+        for (std::size_t p = 0; p < N_; ++p) {
+            const int g = grain_[p];
+            const Mat6& C = lib_[static_cast<std::size_t>(g)];
+            ffth::Vec6 em, sm;
+            for (int c = 0; c < 6; ++c) em[c] = last_strain_[static_cast<std::size_t>(c) * N_ + p];
+            for (int i = 0; i < 6; ++i) {
+                double a = 0.0;
+                for (int j = 0; j < 6; ++j) a += C[i][j] * em[j];
+                sm[i] = a;
+                sum[i] += a;
+            }
+            if (g == 0) continue;
+            r.voxel_stress.push_back(stress_mandel_to_pipeline(sm));
+            r.voxel_grain.push_back(g);
+            r.voxel_idx.push_back(static_cast<int>(p));
+        }
+        ffth::Vec6 avg;
+        for (int i = 0; i < 6; ++i) avg[i] = sum[i] / static_cast<double>(N_);
+        r.macro_stress = stress_mandel_to_pipeline(avg);
+        last_from_batch_ = true;
+        return true;
+    }
+
     void ensure_solver_built() {
         if (H_) return;
         H_ = std::make_unique<ffth::FFTHomogenizer>(nx_, ny_, nz_);
@@ -530,6 +682,15 @@ private:
     Scheme scheme_ = Scheme::Auto;
     ffth::FFTHomogenizer::Discretization disc_ = ffth::FFTHomogenizer::Discretization::Continuous;
     std::unique_ptr<ffth::FFTHomogenizer> H_;
+
+    BatchSolver batch_;
+    std::function<void(const std::string&)> on_fallback_;
+    std::string batch_device_, batch_failure_;
+    std::vector<std::vector<float>> units_;   // strain of the six unit Mandel loads, c * N + voxel
+    std::vector<int> unit_iters_;
+    std::vector<double> unit_res_;
+    std::vector<double> last_strain_;         // strain of the last batch load case, Mandel, c * N + voxel
+    bool last_from_batch_ = false;
 };
 
 } // namespace fftsa

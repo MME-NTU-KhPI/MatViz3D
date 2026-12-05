@@ -220,6 +220,7 @@ long long Parameters::lattice_island_voxels_removed = 0;
 QString Parameters::fft_scheme             = "auto";
 double  Parameters::fft_tol                = 1e-5;
 double  Parameters::fft_void_eta           = 1e-4;
+bool    Parameters::fft_gpu                = true;
 QString Parameters::fft_discretization     = "continuous";
 int     Parameters::fft_max_iter           = 1000;
 
@@ -438,6 +439,7 @@ void Parameters::resetDefaults()
     fft_scheme = "auto";
     fft_tol = 1e-5;
     fft_void_eta = 1e-4;
+    fft_gpu = true;
     fft_discretization = "continuous";
     fft_max_iter = 1000;
     stressSolver = "ansys";
@@ -1578,6 +1580,13 @@ void Parameters::setFftVoidEta(double value)
     }
     if (fft_void_eta == value) return;
     fft_void_eta = value;
+    emit fftSchemeChanged();
+}
+
+void Parameters::setFftGpu(bool value)
+{
+    if (fft_gpu == value) return;
+    fft_gpu = value;
     emit fftSchemeChanged();
 }
 

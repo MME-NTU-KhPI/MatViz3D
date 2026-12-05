@@ -25,7 +25,7 @@ using namespace clrt;
 using cf = std::complex<float>;
 using cd = std::complex<double>;
 
-constexpr int kFields = 18;       // 3 pairs of loads x 6 strain components
+constexpr int kMaxPairs = 3;      // six loads, two per complex field
 constexpr int kCheckEvery = 10;   // CG steps between two reads of the scalars on the host
 constexpr int kOuterRounds = 12;  // refinement rounds
 constexpr double kInnerTol = 1e-3;    // the most a correction is asked to reduce its right side by
@@ -33,12 +33,13 @@ constexpr double kFloatFloor = 1e-5;  // the tightest tolerance a single-precisi
 constexpr double kVoidNu = 0.3;
 
 // ---------------------------------------------------------------------------------------------------------------
-// The kernels. The host puts the sizes in front as defines (N, N3, LINES, WG, GROUPS), the constant tables of the
-// odd radices and the sequence of FFT stages (STAGES, FINAL).
+// The kernels. The host puts the sizes in front as defines (N, N3, LINES, WG, GROUPS, PAIRS, FIELDS), the constant
+// tables of the odd radices and the sequence of FFT stages (STAGES, FINAL).
 //
-// Fields: 18 complex fields of N3 values one after the other, field = pair * 6 + strain component (Mandel order xx,
-// yy, zz, yz, xz, xy), voxel index (iz * N + iy) * N + ix; the real part is load 2 * pair, the imaginary part load
-// 2 * pair + 1. The CG scalars of the six loads live in `st` (offsets ST_*).
+// Fields: FIELDS = 6 x PAIRS complex fields of N3 values one after the other, field = pair * 6 + strain component
+// (Mandel order xx, yy, zz, yz, xz, xy), voxel index (iz * N + iy) * N + ix; the real part is load 2 * pair, the
+// imaginary part load 2 * pair + 1. The CG scalars of up to six loads live in `st` (offsets ST_*); a load without a
+// right side is inactive from the start.
 // ---------------------------------------------------------------------------------------------------------------
 const char* const kKernelSource = R"CLC(
 typedef float2 cf;
@@ -123,7 +124,7 @@ size_t at(int axis, int line, int i)
     return (size_t)i * (N * N) + line;
 }
 
-// The 1-D transforms of all 18 fields along one axis (unnormalised), LINES lines per work-group.
+// The 1-D transforms of all FIELDS fields along one axis (unnormalised), LINES lines per work-group.
 __kernel void fft(__global cf* data, __global const cf* tw, int axis, int inv)
 {
     __local cf A[LINES * N];
@@ -148,58 +149,76 @@ __kernel void fft(__global cf* data, __global const cf* tw, int axis, int inv)
     }
 }
 
-// s = C(x) : x, the void (isotropic: lam tr(x) 1 + 2 mu x) everywhere plus D = solid - void in the solid.
-__kernel void stress(__global const cf* x, __global cf* s, __global const uchar* chi, __constant float* D, float lam, float mu2)
+// s = C(x) : x with the Mandel stiffness of the voxel's phase (lib: 36 floats per phase).
+__kernel void stress(__global const cf* x, __global cf* s, __global const int* ph, __global const float* lib)
 {
     const int v = get_global_id(0);
     if (v >= N3) return;
-    const int solid = chi[v] != 0;
-    for (int p = 0; p < 3; ++p) {
+    __global const float* C = lib + (size_t)ph[v] * 36;
+    float c[36];
+    for (int k = 0; k < 36; ++k) c[k] = C[k];
+    for (int p = 0; p < PAIRS; ++p) {
         cf e[6];
-        for (int c = 0; c < 6; ++c) e[c] = x[(size_t)(p * 6 + c) * N3 + v];
-        const cf tr = lam * (e[0] + e[1] + e[2]);
+        for (int k = 0; k < 6; ++k) e[k] = x[(size_t)(p * 6 + k) * N3 + v];
         for (int i = 0; i < 6; ++i) {
-            cf a = mu2 * e[i];
-            if (i < 3) a += tr;
-            if (solid)
-                for (int j = 0; j < 6; ++j) a += D[i * 6 + j] * e[j];
+            cf a = (cf)(0.0f, 0.0f);
+            for (int j = 0; j < 6; ++j) a += c[i * 6 + j] * e[j];
             s[(size_t)(p * 6 + i) * N3 + v] = a;
         }
     }
 }
 
+// The projection of one mode as a 6 x 6 matrix of Mandel components, P_ab = T_a : G(T_b) = 2 (T_a d) . (T_b d) -
+// (d T_a d)(d T_b d) for the basis tensors T_a, d the unit wave vector, times `scale`; built so that it is exactly
+// symmetric in single precision too: CG on a cell with a 1e-6 void stalls when the operator's rounding is not
+// symmetric (a 64^3 mycelium cell: rounds of 2 500 steps that gained a factor 2 instead of 1e-3). `wgt` multiplies
+// it into P (P += wgt x projection). Returns 0 when the wave vector vanishes.
+int add_projection(float d0, float d1, float d2, float wgt, float P[6][6])
+{
+    const float q2 = d0 * d0 + d1 * d1 + d2 * d2;
+    if (q2 == 0.0f) return 0;
+    const float inv = 1.0f / sqrt(q2);
+    d0 *= inv; d1 *= inv; d2 *= inv;
+    const float h = 0.707106781186547524f, r2 = 1.41421356237309505f;
+    const float u[6][3] = { { d0, 0.0f, 0.0f }, { 0.0f, d1, 0.0f }, { 0.0f, 0.0f, d2 },
+                            { 0.0f, h * d2, h * d1 }, { h * d2, 0.0f, h * d0 }, { h * d1, h * d0, 0.0f } };
+    const float wv[6] = { d0 * d0, d1 * d1, d2 * d2, r2 * (d1 * d2), r2 * (d0 * d2), r2 * (d0 * d1) };
+    for (int i = 0; i < 6; ++i)
+        for (int j = i; j < 6; ++j) {
+            const float v = wgt * (2.0f * (u[i][0] * u[j][0] + u[i][1] * u[j][1] + u[i][2] * u[j][2]) - wv[i] * wv[j]);
+            P[i][j] += v;
+            if (j != i) P[j][i] += v;
+        }
+    return 1;
+}
+
 // The compatibility projection of every Fourier mode, in place, times `scale` (1 / N3 for the inverse transform):
-// g = d (x) (tau d) + (tau d) (x) d - (d . tau . d) d (x) d, d the unit rotated wave vector; 0 where it vanishes.
+// g = d (x) (tau d) + (tau d) (x) d - (d . tau . d) d (x) d, d the unit wave vector (rotated: rs = sin, rc = cos;
+// continuous: rs = the frequency, rc = 1); 0 where it vanishes. A mode with a Nyquist index takes the mean of its
+// own projection and its mirror mode's (the mirror of index k is N - k, and the Nyquist index is its own mirror, so
+// with the continuous wave vector the two differ): the operator is then real and even, as the two loads sharing a
+// complex field need, and equals what the CPU solver applies by taking the real part of the inverse transform.
 __kernel void project(__global cf* w, __global const float* rs, __global const float* rc, float scale)
 {
     const int m = get_global_id(0);
     if (m >= N3) return;
     const int ix = m % N, iy = (m / N) % N, iz = m / (N * N);
-    float d0 = rs[ix] * rc[iy] * rc[iz], d1 = rc[ix] * rs[iy] * rc[iz], d2 = rc[ix] * rc[iy] * rs[iz];
-    const float q2 = d0 * d0 + d1 * d1 + d2 * d2;
     const size_t F = (size_t)N3;
-    if (q2 == 0.0f) {
-        for (int f = 0; f < 18; ++f) w[(size_t)f * F + m] = (cf)(0.0f, 0.0f);
-        return;
-    }
-    const float inv = 1.0f / sqrt(q2);
-    d0 *= inv; d1 *= inv; d2 *= inv;
-    // The projection as a 6 x 6 matrix of Mandel components, P_ab = T_a : G(T_b) = 2 (T_a d) . (T_b d) - (d T_a d)(d T_b d)
-    // for the basis tensors T_a, built so that it is exactly symmetric in single precision too: CG on a cell with a
-    // 1e-6 void stalls when the operator's rounding is not symmetric (a 64^3 mycelium cell: rounds of 2 500 steps that
-    // gained a factor 2 instead of 1e-3).
-    const float h = 0.707106781186547524f, r2 = 1.41421356237309505f;
-    const float u[6][3] = { { d0, 0.0f, 0.0f }, { 0.0f, d1, 0.0f }, { 0.0f, 0.0f, d2 },
-                            { 0.0f, h * d2, h * d1 }, { h * d2, 0.0f, h * d0 }, { h * d1, h * d0, 0.0f } };
-    const float wv[6] = { d0 * d0, d1 * d1, d2 * d2, r2 * (d1 * d2), r2 * (d0 * d2), r2 * (d0 * d1) };
     float P[6][6];
     for (int i = 0; i < 6; ++i)
-        for (int j = i; j < 6; ++j) {
-            const float v = scale * (2.0f * (u[i][0] * u[j][0] + u[i][1] * u[j][1] + u[i][2] * u[j][2]) - wv[i] * wv[j]);
-            P[i][j] = v;
-            P[j][i] = v;
-        }
-    for (int p = 0; p < 3; ++p) {
+        for (int j = 0; j < 6; ++j) P[i][j] = 0.0f;
+    const int nyq = (N % 2 == 0) && (2 * ix == N || 2 * iy == N || 2 * iz == N);
+    const float wgt = nyq ? 0.5f * scale : scale;
+    int any = add_projection(rs[ix] * rc[iy] * rc[iz], rc[ix] * rs[iy] * rc[iz], rc[ix] * rc[iy] * rs[iz], wgt, P);
+    if (nyq) {
+        const int jx = (N - ix) % N, jy = (N - iy) % N, jz = (N - iz) % N;
+        any += add_projection(rs[jx] * rc[jy] * rc[jz], rc[jx] * rs[jy] * rc[jz], rc[jx] * rc[jy] * rs[jz], wgt, P);
+    }
+    if (!any) {
+        for (int f = 0; f < FIELDS; ++f) w[(size_t)f * F + m] = (cf)(0.0f, 0.0f);
+        return;
+    }
+    for (int p = 0; p < PAIRS; ++p) {
         __global cf* b = w + (size_t)(p * 6) * F + m;
         cf t[6];
         for (int c = 0; c < 6; ++c) t[c] = b[(size_t)c * F];
@@ -216,7 +235,7 @@ __kernel void start(__global const cf* src, __global cf* a, __global cf* b, __gl
 {
     const int v = get_global_id(0);
     if (v >= N3) return;
-    for (int f = 0; f < 18; ++f) {
+    for (int f = 0; f < FIELDS; ++f) {
         const size_t i = (size_t)f * N3 + v;
         const cf y = src[i];
         a[i] = y; b[i] = y; x[i] = (cf)(0.0f, 0.0f);
@@ -243,7 +262,7 @@ __kernel void dot6(__global const cf* a, __global const cf* b, __global float* p
     __local float red[6 * WG];
     float s[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     for (int v = get_global_id(0); v < N3; v += get_global_size(0))
-        for (int p = 0; p < 3; ++p)
+        for (int p = 0; p < PAIRS; ++p)
             for (int c = 0; c < 6; ++c) {
                 const size_t i = (size_t)(p * 6 + c) * N3 + v;
                 const cf x = a[i], y = b[i];
@@ -258,11 +277,11 @@ __kernel void update_xr(__global cf* x, __global cf* r, __global const cf* p, __
                         __global float* partial)
 {
     __local float red[6 * WG];
-    cf al[3];
-    for (int q = 0; q < 3; ++q) al[q] = (cf)(st[ST_ALPHA + 2 * q], st[ST_ALPHA + 2 * q + 1]);
+    cf al[PAIRS];
+    for (int q = 0; q < PAIRS; ++q) al[q] = (cf)(st[ST_ALPHA + 2 * q], st[ST_ALPHA + 2 * q + 1]);
     float s[6] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
     for (int v = get_global_id(0); v < N3; v += get_global_size(0))
-        for (int q = 0; q < 3; ++q)
+        for (int q = 0; q < PAIRS; ++q)
             for (int c = 0; c < 6; ++c) {
                 const size_t i = (size_t)(q * 6 + c) * N3 + v;
                 x[i] += al[q] * p[i];
@@ -279,7 +298,7 @@ __kernel void update_p(__global cf* p, __global const cf* r, __global const floa
 {
     const int v = get_global_id(0);
     if (v >= N3) return;
-    for (int q = 0; q < 3; ++q) {
+    for (int q = 0; q < PAIRS; ++q) {
         const cf be = (cf)(st[ST_BETA + 2 * q], st[ST_BETA + 2 * q + 1]);
         for (int c = 0; c < 6; ++c) {
             const size_t i = (size_t)(q * 6 + c) * N3 + v;
@@ -345,7 +364,7 @@ __kernel void rescale(__global cf* x, __global cf* r, __global cf* p, __global c
 {
     const int v = get_global_id(0);
     if (v >= N3) return;
-    for (int q = 0; q < 3; ++q) {
+    for (int q = 0; q < PAIRS; ++q) {
         const cf c = (cf)(load_scale(st, 2 * q), load_scale(st, 2 * q + 1));
         for (int k = 0; k < 6; ++k) {
             const size_t i = (size_t)(q * 6 + k) * N3 + v;
@@ -393,7 +412,7 @@ std::string trimmed(std::string s)
 // The device, its context and queue: made once, kept for the life of the program (released by the driver at exit).
 // ---------------------------------------------------------------------------------------------------------------
 struct Program {
-    int n = 0, lines = 0, wg = 0, groups = 0;
+    int n = 0, pairs = 0, lines = 0, wg = 0, groups = 0;
     cl_program program = nullptr;
     cl_kernel fft = nullptr, stress = nullptr, project = nullptr, start = nullptr, dot = nullptr,
               updateXR = nullptr, updateP = nullptr, cgInit = nullptr, cgAlpha = nullptr, cgBeta = nullptr, rescale = nullptr,
@@ -409,7 +428,7 @@ struct Context {
     cl_command_queue queue = nullptr;
     size_t maxWorkGroup = 0;
     std::mutex solving;                       // one solve at a time
-    std::map<int, Program> programs;          // by grid size, built at the first solve of that size
+    std::map<std::pair<int, int>, Program> programs;   // by grid size and pairs of loads, built at the first solve
 };
 
 std::string deviceText(const Api* cl, cl_device_id d, cl_device_info what)
@@ -560,7 +579,8 @@ std::string number(double v)
     return buffer;
 }
 
-std::string generatedSource(int n, int lines, int wg, int groups)
+
+std::string generatedSource(int n, int pairs, int lines, int wg, int groups)
 {
     std::string s;
     s += "#define N " + std::to_string(n) + "\n";
@@ -568,6 +588,8 @@ std::string generatedSource(int n, int lines, int wg, int groups)
     s += "#define LINES " + std::to_string(lines) + "\n";
     s += "#define WG " + std::to_string(wg) + "\n";
     s += "#define GROUPS " + std::to_string(groups) + "\n";
+    s += "#define PAIRS " + std::to_string(pairs) + "\n";
+    s += "#define FIELDS " + std::to_string(6 * pairs) + "\n";
     for (int r : { 5, 7 }) {
         std::string cs = "__constant float COS" + std::to_string(r) + "[" + std::to_string(r) + "] = {";
         std::string sn = "__constant float SIN" + std::to_string(r) + "[" + std::to_string(r) + "] = {";
@@ -593,10 +615,12 @@ std::string generatedSource(int n, int lines, int wg, int groups)
     return s + kKernelSource;
 }
 
-// Builds the kernels for grid n (once per size). The work-group size is lowered when a kernel cannot take it.
-Program& program(Context& c, int n)
+// Builds the kernels for grid n and `pairs` pairs of loads (once per combination). The work-group size is lowered
+// when a kernel cannot take it.
+Program& program(Context& c, int n, int pairs)
 {
-    auto it = c.programs.find(n);
+    const std::pair<int, int> key(n, pairs);
+    auto it = c.programs.find(key);
     if (it != c.programs.end()) return it->second;
     const Api* cl = c.cl;
 
@@ -614,10 +638,11 @@ Program& program(Context& c, int n)
     for (int attempt = 0; attempt < 4; ++attempt) {
         Program p;
         p.n = n;
+        p.pairs = pairs;
         p.lines = lines;
         p.wg = wg;
         p.groups = int(std::min<size_t>(128, std::max<size_t>(1, (n3 + size_t(wg) - 1) / size_t(wg))));
-        const std::string src = generatedSource(n, lines, wg, p.groups);
+        const std::string src = generatedSource(n, pairs, lines, wg, p.groups);
         const char* text = src.c_str();
         const size_t length = src.size();
         cl_int err = CL_SUCCESS;
@@ -653,7 +678,7 @@ Program& program(Context& c, int n)
         p.cgBeta = kernel("cg_beta");
         p.rescale = kernel("rescale");
         p.rescaleState = kernel("rescale_state");
-        if (fits >= size_t(wg)) return c.programs.emplace(n, p).first->second;
+        if (fits >= size_t(wg)) return c.programs.emplace(key, p).first->second;
         // A kernel needs more registers than the work-group allows: build again with smaller groups.
         for (cl_kernel k : { p.fft, p.stress, p.project, p.start, p.dot, p.updateXR, p.updateP, p.cgInit, p.cgAlpha, p.cgBeta, p.rescale, p.rescaleState })
             cl->ReleaseKernel(k);
@@ -667,21 +692,20 @@ Program& program(Context& c, int n)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The operator in double precision on the CPU, for the true residual of the refinement: the same equations with
-// fft_homog.hpp's FFT. Vectors in the layout of the GPU (18 complex fields, the loads in pairs).
+// The operator in double precision on the CPU, for the right side and the true residual of the refinement: the
+// same equations with fft_homog.hpp's FFT. Vectors in the layout of the GPU (6 x pairs complex fields, the loads in
+// pairs).
 // ---------------------------------------------------------------------------------------------------------------
 class CpuOperator {
 public:
-    CpuOperator(const Problem& pb, const std::vector<double>& rs, const std::vector<double>& rc,
-                double lam, double mu2, const double D[6][6])
-        : n_(pb.n), n3_(size_t(pb.n) * size_t(pb.n) * size_t(pb.n)), chi_(pb.solid), rs_(rs), rc_(rc), lam_(lam), mu2_(mu2),
-          work_(kFields, std::vector<cd>(n3_))
+    CpuOperator(int n, int pairs, const int32_t* phase, const std::vector<Mat6>& lib, const std::vector<double>& rs,
+                const std::vector<double>& rc)
+        : n_(n), pairs_(pairs), fields_(6 * pairs), n3_(size_t(n) * size_t(n) * size_t(n)), phase_(phase), lib_(lib),
+          rs_(rs), rc_(rc), work_(size_t(6 * pairs), std::vector<cd>(n3_))
     {
-        for (int i = 0; i < 6; ++i)
-            for (int j = 0; j < 6; ++j) D_[i][j] = D[i][j];
     }
 
-    size_t size() const { return size_t(kFields) * n3_; }
+    size_t size() const { return size_t(fields_) * n3_; }
 
     /// out = A x = G : (C : x)
     void apply(const std::vector<cd>& x, std::vector<cd>& out)
@@ -689,16 +713,13 @@ public:
         const long long n3 = static_cast<long long>(n3_);
         #pragma omp parallel for schedule(static)
         for (long long v = 0; v < n3; ++v) {
-            const bool solid = chi_[v] != 0;
-            for (int p = 0; p < 3; ++p) {
+            const Mat6& C = lib_[size_t(phase_[v])];
+            for (int p = 0; p < pairs_; ++p) {
                 cd e[6];
                 for (int c = 0; c < 6; ++c) e[c] = x[size_t(p * 6 + c) * n3_ + size_t(v)];
-                const cd tr = lam_ * (e[0] + e[1] + e[2]);
                 for (int i = 0; i < 6; ++i) {
-                    cd a = mu2_ * e[i];
-                    if (i < 3) a += tr;
-                    if (solid)
-                        for (int j = 0; j < 6; ++j) a += D_[i][j] * e[j];
+                    cd a = 0.0;
+                    for (int j = 0; j < 6; ++j) a += C[size_t(i)][size_t(j)] * e[j];
                     work_[size_t(p * 6 + i)][size_t(v)] = a;
                 }
             }
@@ -706,68 +727,184 @@ public:
         projectWork(out);
     }
 
-    /// out = G : x, the zero-mean compatible part of x
-    void project(const std::vector<cf>& x, std::vector<cd>& out)
+    /// out = A E for the uniform strains of the loads (load 2p the real part of pair p, 2p + 1 the imaginary part)
+    void applyUniform(const std::vector<Vec6>& loads, std::vector<cd>& out)
     {
-        for (int f = 0; f < kFields; ++f)
-            for (size_t v = 0; v < n3_; ++v) work_[size_t(f)][v] = cd(x[size_t(f) * n3_ + v]);
+        const long long n3 = static_cast<long long>(n3_);
+        const int count = int(loads.size());
+        #pragma omp parallel for schedule(static)
+        for (long long v = 0; v < n3; ++v) {
+            const Mat6& C = lib_[size_t(phase_[v])];
+            for (int p = 0; p < pairs_; ++p)
+                for (int i = 0; i < 6; ++i) {
+                    double re = 0.0, im = 0.0;
+                    for (int j = 0; j < 6; ++j) {
+                        if (2 * p < count) re += C[size_t(i)][size_t(j)] * loads[size_t(2 * p)][size_t(j)];
+                        if (2 * p + 1 < count) im += C[size_t(i)][size_t(j)] * loads[size_t(2 * p + 1)][size_t(j)];
+                    }
+                    work_[size_t(p * 6 + i)][size_t(v)] = cd(re, im);
+                }
+        }
         projectWork(out);
     }
 
+    /// out = the part of x in the range of the operator's projection (the zero-mean compatible strains; at a mode
+    /// with a Nyquist index the orthogonal projector onto the range of the averaged projection, see projectWork)
+    void project(const std::vector<cf>& x, std::vector<cd>& out)
+    {
+        for (int f = 0; f < fields_; ++f)
+            for (size_t v = 0; v < n3_; ++v) work_[size_t(f)][v] = cd(x[size_t(f) * n3_ + v]);
+        projectWork(out, true);
+    }
+
 private:
-    // the fields in work_ -> G applied in Fourier space -> out
-    void projectWork(std::vector<cd>& out)
+    // o = G(d) : t for one mode (Mandel components, d not normalised); false when d vanishes
+    static bool projectMode(double d0, double d1, double d2, const cd t[6], cd o[6])
+    {
+        const double q2 = d0 * d0 + d1 * d1 + d2 * d2;
+        if (q2 == 0.0) return false;
+        const double u = 1.0 / std::sqrt(q2);
+        d0 *= u; d1 *= u; d2 *= u;
+        const double h = 1.0 / std::sqrt(2.0), r2 = std::sqrt(2.0);
+        const cd t00 = t[0], t11 = t[1], t22 = t[2], t12 = h * t[3], t02 = h * t[4], t01 = h * t[5];
+        const cd m0 = d0 * t00 + d1 * t01 + d2 * t02;
+        const cd m1 = d0 * t01 + d1 * t11 + d2 * t12;
+        const cd m2 = d0 * t02 + d1 * t12 + d2 * t22;
+        const cd q = d0 * m0 + d1 * m1 + d2 * m2;
+        o[0] = 2.0 * d0 * m0 - (d0 * d0) * q;
+        o[1] = 2.0 * d1 * m1 - (d1 * d1) * q;
+        o[2] = 2.0 * d2 * m2 - (d2 * d2) * q;
+        o[3] = r2 * (d1 * m2 + d2 * m1 - (d1 * d2) * q);
+        o[4] = r2 * (d0 * m2 + d2 * m0 - (d0 * d2) * q);
+        o[5] = r2 * (d0 * m1 + d1 * m0 - (d0 * d1) * q);
+        return true;
+    }
+
+    // The orthogonal projector onto the range of the symmetric 6 x 6 matrix M (Mandel), by cyclic Jacobi: the
+    // eigenvectors whose eigenvalue is above 1e-9 of the largest.
+    static void rangeProjector(double M[6][6], double Q[6][6])
+    {
+        double V[6][6] = {};
+        for (int i = 0; i < 6; ++i) V[i][i] = 1.0;
+        for (int sweep = 0; sweep < 30; ++sweep) {
+            double off = 0.0;
+            for (int i = 0; i < 6; ++i)
+                for (int j = i + 1; j < 6; ++j) off += M[i][j] * M[i][j];
+            if (off < 1e-30) break;
+            for (int pp = 0; pp < 6; ++pp)
+                for (int q = pp + 1; q < 6; ++q) {
+                    if (std::abs(M[pp][q]) < 1e-300) continue;
+                    const double th = 0.5 * (M[q][q] - M[pp][pp]) / M[pp][q];
+                    const double t = (th >= 0.0 ? 1.0 : -1.0) / (std::abs(th) + std::sqrt(th * th + 1.0));
+                    const double c = 1.0 / std::sqrt(t * t + 1.0), sn = t * c;
+                    for (int k = 0; k < 6; ++k) {
+                        const double a = M[k][pp], b = M[k][q];
+                        M[k][pp] = c * a - sn * b;
+                        M[k][q] = sn * a + c * b;
+                    }
+                    for (int k = 0; k < 6; ++k) {
+                        const double a = M[pp][k], b = M[q][k];
+                        M[pp][k] = c * a - sn * b;
+                        M[q][k] = sn * a + c * b;
+                    }
+                    for (int k = 0; k < 6; ++k) {
+                        const double a = V[k][pp], b = V[k][q];
+                        V[k][pp] = c * a - sn * b;
+                        V[k][q] = sn * a + c * b;
+                    }
+                }
+        }
+        double top = 0.0;
+        for (int i = 0; i < 6; ++i) top = std::max(top, std::abs(M[i][i]));
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j) {
+                double acc = 0.0;
+                for (int k = 0; k < 6; ++k)
+                    if (std::abs(M[k][k]) > 1e-9 * top) acc += V[i][k] * V[j][k];
+                Q[i][j] = acc;
+            }
+    }
+
+    // The fields in work_ -> G applied in Fourier space -> out. A mode with a Nyquist index takes the mean of its own
+    // projection and its mirror mode's, as the GPU's kernel and (through the real part) the CPU solver do. With the
+    // continuous wave vector that mean is not itself a projection, so for `range` (cleaning a correction) such a mode
+    // takes the orthogonal projector onto its range instead: a correction then keeps exactly what the operator can
+    // reach, and the answer stays in the space the CPU solver's conjugate gradients work in (a 40^3 carbon / epoxy
+    // cell: fields 3e-5 off the CPU's with the mean, 6e-8 on an odd grid where there is no Nyquist index). For the
+    // rotated scheme and every other mode the two are the same projection.
+    void projectWork(std::vector<cd>& out, bool range = false)
     {
         const long long n3 = static_cast<long long>(n3_);
         for (auto& f : work_) ffth::fft3d(f, n_, n_, n_, true);
         const double scale = 1.0 / double(n3_);
-        const double h = 1.0 / std::sqrt(2.0), r2 = std::sqrt(2.0) * scale;
+        const int n = n_;
         #pragma omp parallel for schedule(static)
         for (long long m = 0; m < n3; ++m) {
-            const int ix = int(m % n_), iy = int((m / n_) % n_), iz = int(m / (static_cast<long long>(n_) * n_));
-            double d0 = rs_[ix] * rc_[iy] * rc_[iz], d1 = rc_[ix] * rs_[iy] * rc_[iz], d2 = rc_[ix] * rc_[iy] * rs_[iz];
-            const double q2 = d0 * d0 + d1 * d1 + d2 * d2;
-            if (q2 == 0.0) {
-                for (auto& f : work_) f[size_t(m)] = 0.0;
+            const int ix = int(m % n), iy = int((m / n) % n), iz = int(m / (static_cast<long long>(n) * n));
+            const bool nyq = n % 2 == 0 && (2 * ix == n || 2 * iy == n || 2 * iz == n);
+            const double a0 = rs_[size_t(ix)] * rc_[size_t(iy)] * rc_[size_t(iz)];
+            const double a1 = rc_[size_t(ix)] * rs_[size_t(iy)] * rc_[size_t(iz)];
+            const double a2 = rc_[size_t(ix)] * rc_[size_t(iy)] * rs_[size_t(iz)];
+            const int jx = (n - ix) % n, jy = (n - iy) % n, jz = (n - iz) % n;
+            const double b0 = rs_[size_t(jx)] * rc_[size_t(jy)] * rc_[size_t(jz)];
+            const double b1 = rc_[size_t(jx)] * rs_[size_t(jy)] * rc_[size_t(jz)];
+            const double b2 = rc_[size_t(jx)] * rc_[size_t(jy)] * rs_[size_t(jz)];
+            if (nyq && range) {
+                double M[6][6], Q[6][6];
+                for (int c = 0; c < 6; ++c) {
+                    cd t[6] = {}, o[6], o2[6];
+                    t[c] = 1.0;
+                    if (!projectMode(a0, a1, a2, t, o)) std::fill(o, o + 6, cd(0.0));
+                    if (!projectMode(b0, b1, b2, t, o2)) std::fill(o2, o2 + 6, cd(0.0));
+                    for (int r = 0; r < 6; ++r) M[r][c] = 0.5 * (o[r].real() + o2[r].real());
+                }
+                for (int r = 0; r < 6; ++r)
+                    for (int c = r + 1; c < 6; ++c) M[r][c] = M[c][r] = 0.5 * (M[r][c] + M[c][r]);
+                rangeProjector(M, Q);
+                for (int p = 0; p < pairs_; ++p) {
+                    cd t[6];
+                    for (int c = 0; c < 6; ++c) t[c] = work_[size_t(p * 6 + c)][size_t(m)];
+                    for (int r = 0; r < 6; ++r) {
+                        cd acc = 0.0;
+                        for (int c = 0; c < 6; ++c) acc += Q[r][c] * t[c];
+                        work_[size_t(p * 6 + r)][size_t(m)] = scale * acc;
+                    }
+                }
                 continue;
             }
-            const double u = 1.0 / std::sqrt(q2);
-            d0 *= u; d1 *= u; d2 *= u;
-            for (int p = 0; p < 3; ++p) {
-                cd* b[6];
-                for (int c = 0; c < 6; ++c) b[c] = &work_[size_t(p * 6 + c)][size_t(m)];
-                const cd t00 = *b[0], t11 = *b[1], t22 = *b[2], t12 = h * *b[3], t02 = h * *b[4], t01 = h * *b[5];
-                const cd m0 = d0 * t00 + d1 * t01 + d2 * t02;
-                const cd m1 = d0 * t01 + d1 * t11 + d2 * t12;
-                const cd m2 = d0 * t02 + d1 * t12 + d2 * t22;
-                const cd q = d0 * m0 + d1 * m1 + d2 * m2;
-                *b[0] = scale * (2.0 * d0 * m0 - (d0 * d0) * q);
-                *b[1] = scale * (2.0 * d1 * m1 - (d1 * d1) * q);
-                *b[2] = scale * (2.0 * d2 * m2 - (d2 * d2) * q);
-                *b[3] = r2 * (d1 * m2 + d2 * m1 - (d1 * d2) * q);
-                *b[4] = r2 * (d0 * m2 + d2 * m0 - (d0 * d2) * q);
-                *b[5] = r2 * (d0 * m1 + d1 * m0 - (d0 * d1) * q);
+            for (int p = 0; p < pairs_; ++p) {
+                cd t[6], o[6], o2[6];
+                for (int c = 0; c < 6; ++c) t[c] = work_[size_t(p * 6 + c)][size_t(m)];
+                const bool first = projectMode(a0, a1, a2, t, o);
+                if (!first) std::fill(o, o + 6, cd(0.0));
+                double k = scale;
+                if (nyq) {
+                    if (!projectMode(b0, b1, b2, t, o2)) std::fill(o2, o2 + 6, cd(0.0));
+                    for (int c = 0; c < 6; ++c) o[c] += o2[c];
+                    k = 0.5 * scale;
+                }
+                for (int c = 0; c < 6; ++c) work_[size_t(p * 6 + c)][size_t(m)] = k * o[c];
             }
         }
         for (auto& f : work_) ffth::fft3d(f, n_, n_, n_, false);
         out.resize(size());
-        for (int f = 0; f < kFields; ++f) std::copy(work_[size_t(f)].begin(), work_[size_t(f)].end(), out.begin() + std::ptrdiff_t(size_t(f) * n3_));
+        for (int f = 0; f < fields_; ++f)
+            std::copy(work_[size_t(f)].begin(), work_[size_t(f)].end(), out.begin() + std::ptrdiff_t(size_t(f) * n3_));
     }
 
-    int n_;
+    int n_, pairs_, fields_;
     size_t n3_;
-    const uint8_t* chi_;
+    const int32_t* phase_;
+    const std::vector<Mat6>& lib_;
     std::vector<double> rs_, rc_;
-    double lam_, mu2_;
-    double D_[6][6];
     std::vector<std::vector<cd>> work_;
 };
 
 // Per load: |a|^2 of a vector in the pair layout.
-std::array<double, 6> norms2(const std::vector<cd>& a, size_t n3)
+std::array<double, 6> norms2(const std::vector<cd>& a, size_t n3, int pairs)
 {
     std::array<double, 6> s{};
-    for (int p = 0; p < 3; ++p)
+    for (int p = 0; p < pairs; ++p)
         for (int c = 0; c < 6; ++c) {
             const cd* f = a.data() + size_t(p * 6 + c) * n3;
             double re = 0.0, im = 0.0;
@@ -779,30 +916,26 @@ std::array<double, 6> norms2(const std::vector<cd>& a, size_t n3)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// One solve on the GPU: the buffers, the operator and conjugate gradients for the six loads at once.
+// One solve on the GPU: the buffers, the operator and conjugate gradients for up to six loads at once.
 // ---------------------------------------------------------------------------------------------------------------
 class GpuRun {
 public:
-    GpuRun(Context& c, Program& p, const Problem& pb, const std::vector<double>& rs, const std::vector<double>& rc,
-           double lam, double mu2, const double D[6][6])
-        : c_(c), p_(p), cl_(c.cl), n_(pb.n), n3_(size_t(pb.n) * size_t(pb.n) * size_t(pb.n))
+    GpuRun(Context& c, Program& p, int n, const int32_t* phase, const std::vector<float>& lib,
+           const std::vector<double>& rs, const std::vector<double>& rc)
+        : c_(c), p_(p), cl_(c.cl), n_(n), fields_(6 * p.pairs), n3_(size_t(n) * size_t(n) * size_t(n))
     {
-        const size_t bytes = size_t(kFields) * n3_ * sizeof(cf);
+        const size_t bytes = size_t(fields_) * n3_ * sizeof(cf);
         x_ = buffer(bytes);
         r_ = buffer(bytes);
         pv_ = buffer(bytes);
         w_ = buffer(bytes);
         partial_ = buffer(size_t(p.groups) * 6 * sizeof(float));
         st_ = buffer(ST_SIZE * sizeof(float));
-        std::vector<uint8_t> chi(pb.solid, pb.solid + n3_);
-        chi_ = buffer(n3_, chi.data());
-        std::vector<float> d(36);
-        for (int i = 0; i < 6; ++i)
-            for (int j = 0; j < 6; ++j) d[size_t(i * 6 + j)] = float(D[i][j]);
-        d_ = buffer(d.size() * sizeof(float), d.data());
-        std::vector<cf> tw(size_t(pb.n));
-        for (int k = 0; k < pb.n; ++k) {
-            const double a = -2.0 * M_PI * k / pb.n;
+        ph_ = buffer(n3_ * sizeof(int32_t), phase);
+        lib_ = buffer(lib.size() * sizeof(float), lib.data());
+        std::vector<cf> tw(static_cast<size_t>(n));
+        for (int k = 0; k < n; ++k) {
+            const double a = -2.0 * M_PI * k / n;
             tw[size_t(k)] = cf(float(std::cos(a)), float(std::sin(a)));
         }
         tw_ = buffer(tw.size() * sizeof(cf), tw.data());
@@ -810,9 +943,8 @@ public:
         rs_ = buffer(fs.size() * sizeof(float), fs.data());
         rc_ = buffer(fc.size() * sizeof(float), fc.data());
 
-        const float flam = float(lam), fmu2 = float(mu2), scale = float(1.0 / double(n3_));
-        arg(p.stress, 0, pv_); arg(p.stress, 1, w_); arg(p.stress, 2, chi_); arg(p.stress, 3, d_);
-        value(p.stress, 4, flam); value(p.stress, 5, fmu2);
+        const float scale = float(1.0 / double(n3_));
+        arg(p.stress, 0, pv_); arg(p.stress, 1, w_); arg(p.stress, 2, ph_); arg(p.stress, 3, lib_);
         arg(p.project, 0, w_); arg(p.project, 1, rs_); arg(p.project, 2, rc_); value(p.project, 3, scale);
         arg(p.fft, 0, w_); arg(p.fft, 1, tw_);
         arg(p.start, 0, w_); arg(p.start, 1, r_); arg(p.start, 2, pv_); arg(p.start, 3, x_);
@@ -828,7 +960,7 @@ public:
 
     ~GpuRun()
     {
-        for (cl_mem m : { x_, r_, pv_, w_, partial_, st_, chi_, d_, tw_, rs_, rc_ })
+        for (cl_mem m : { x_, r_, pv_, w_, partial_, st_, ph_, lib_, tw_, rs_, rc_ })
             if (m) cl_->ReleaseMemObject(m);
     }
 
@@ -845,11 +977,11 @@ public:
     /// x of the last cg(), the loads' scaling taken out
     void readX(std::vector<cf>& x)
     {
-        x.resize(size_t(kFields) * n3_);
+        x.resize(size_t(fields_) * n3_);
         check(cl_->EnqueueReadBuffer(c_.queue, x_, CL_TRUE, 0, x.size() * sizeof(cf), x.data(), 0, nullptr, nullptr), "download");
         float st[ST_SIZE] = {};
         readState(st);
-        for (int q = 0; q < 3; ++q) {
+        for (int q = 0; q < p_.pairs; ++q) {
             const float a = st[ST_SCALE + 2 * q] > 0.0f ? 1.0f / st[ST_SCALE + 2 * q] : 1.0f;
             const float b = st[ST_SCALE + 2 * q + 1] > 0.0f ? 1.0f / st[ST_SCALE + 2 * q + 1] : 1.0f;
             for (size_t i = size_t(q * 6) * n3_; i < size_t(q * 6 + 6) * n3_; ++i) x[i] = cf(x[i].real() * a, x[i].imag() * b);
@@ -857,19 +989,18 @@ public:
     }
 
     /**
-     * Conjugate gradients from x = 0 on the right side in r / p, the six loads at once. A load stops when the
-     * residual the recurrence carries is under tol |b|, or at a breakdown. `shown` >= 0 replaces the residual
-     * reported to `progress`. Returns false when stopped.
+     * Conjugate gradients from x = 0 on the right side in r / p, all loads at once. A load stops when the residual
+     * the recurrence carries is under tol |b|, or at a breakdown. Every ten steps `tick` gets the step and the
+     * state (relative residuals at ST_REL, steps at ST_ITERS); it returns false to stop. Returns false when stopped.
      */
-    bool cg(double tol, int maxIter, double shown, std::array<double, 6>& rel, std::array<int, 6>& iters,
-            int& steps, const Progress& progress, const std::atomic<bool>* cancel)
+    bool cg(double tol, int maxIter, const std::function<bool(int, const float*)>& tick, std::array<double, 6>& rel,
+            std::array<int, 6>& iters)
     {
         const float ftol = float(tol);
         value(p_.cgBeta, 2, ftol);
         dot(r_, r_);
         run(p_.cgInit, 8, 0);
         float st[ST_SIZE] = {};
-        int reported = 0;
         for (int it = 1; it <= maxIter; ++it) {
             applyA();
             dot(pv_, w_);
@@ -883,16 +1014,9 @@ public:
             }
             if (it % kCheckEvery == 0 || it == maxIter) {
                 readState(st);
-                steps += it - reported;
-                reported = it;
                 int active = 0;
-                double worst = 0.0;
-                for (int l = 0; l < 6; ++l) {
-                    active += st[ST_ACTIVE + l] > 0.5f ? 1 : 0;
-                    worst = std::max(worst, double(st[ST_REL + l]));
-                }
-                if (progress) progress(steps, shown >= 0.0 ? shown : worst, 6 - active);
-                if (cancel && cancel->load()) return false;
+                for (int l = 0; l < 6; ++l) active += st[ST_ACTIVE + l] > 0.5f ? 1 : 0;
+                if (tick && !tick(it, st)) return false;
                 if (active == 0) break;
             }
         }
@@ -945,7 +1069,7 @@ private:
 
     void fftAll(int inverse)
     {
-        const size_t groups = size_t(kFields) * size_t(n_) * size_t(n_) / size_t(p_.lines);
+        const size_t groups = size_t(fields_) * size_t(n_) * size_t(n_) / size_t(p_.lines);
         value(p_.fft, 3, inverse);
         for (int axis = 0; axis < 3; ++axis) {
             value(p_.fft, 2, axis);
@@ -961,11 +1085,221 @@ private:
     Context& c_;
     Program& p_;
     const Api* cl_;
-    int n_;
+    int n_, fields_;
     size_t n3_;
-    cl_mem x_ = nullptr, r_ = nullptr, pv_ = nullptr, w_ = nullptr, partial_ = nullptr, st_ = nullptr, chi_ = nullptr,
-           d_ = nullptr, tw_ = nullptr, rs_ = nullptr, rc_ = nullptr;
+    cl_mem x_ = nullptr, r_ = nullptr, pv_ = nullptr, w_ = nullptr, partial_ = nullptr, st_ = nullptr, ph_ = nullptr,
+           lib_ = nullptr, tw_ = nullptr, rs_ = nullptr, rc_ = nullptr;
 };
+
+// Host memory of one chunk of loads: seven double-precision vectors and two single-precision ones of 6 x pairs fields.
+size_t hostBytes(int n, int loads)
+{
+    const size_t n3 = size_t(n) * size_t(n) * size_t(n);
+    return size_t(6 * ((loads + 1) / 2)) * n3 * (7 * sizeof(cd) + 2 * sizeof(cf));
+}
+
+constexpr size_t kHostBudget = size_t(3) << 30;
+
+/**
+ * Up to six loads of the batch, `first` .. `first + count - 1`, in one run of the GPU with the double-precision
+ * refinement on the CPU. Fills those entries of `out`. Returns false when cancelled.
+ */
+bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::vector<float>& libf, double contrast,
+                const std::vector<double>& rs, const std::vector<double>& rc, const LoadProgress& progress,
+                const std::atomic<bool>* cancel, BatchResult& out)
+{
+    const int n = bt.n;
+    const int pairs = (count + 1) / 2;
+    const size_t n3 = size_t(n) * size_t(n) * size_t(n);
+    std::vector<Vec6> loads(bt.loads.begin() + first, bt.loads.begin() + first + count);
+    Program& prog = program(c, n, pairs);
+    GpuRun gpu(c, prog, n, bt.phase, libf, rs, rc);
+
+    // Rounds of: the residual in double precision on the CPU -> conjugate gradients in single precision on the GPU
+    // for the correction -> e += correction and the true residual b - A e in double precision. The first round goes
+    // straight to `tol` while the softest phase is at least `refineBelowContrast` of the stiffest (a polycrystal, a
+    // composite, a 1e-4 void: one round and at most a short second one), else to 1e-3 of its right side like every
+    // later round.
+    //
+    // The correction is first projected onto the compatible zero-mean strains (G : d, the operator's own projection,
+    // in double precision). The single-precision iterates carry rounding noise that is not a compatible strain; A sees
+    // only part of it, and the mean stress of the cell picked up the rest (12^3 cell, void 1e-4: C11 off by 2e-4 with
+    // the residual at 1e-9; 64^3 cells of dataset v1: E within 0.023 % of the stored answer, against 0.0003 % with
+    // the projection). The projection takes that noise out of e, and the next round restores what it held up, so the
+    // answer is the compatible solution the CPU solver's double-precision CG converges to. With a 1e-6 void the noise
+    // is no longer small: the strains of the void are ~1e6 times the solid's and the rounding of the FFT spreads a
+    // share of them over the solid, so a projected correction undoes most of its own gain (a 64^3 mycelium cell:
+    // rounds of 2 500 steps that gained a factor 2). When a projected round gains less than a factor 2 on a load, that
+    // load takes the correction as the GPU gave it, and the later rounds do the same - the scheme of the PyTorch
+    // solver, which reproduces the dataset to 0.003 % on such cells.
+    CpuOperator cpu(n, pairs, bt.phase, bt.materials, rs, rc);
+    std::vector<cd> b, res, eOld, resOld, d;
+    cpu.applyUniform(loads, b);
+    for (cd& v : b) v = -v;
+    std::vector<cd> e(cpu.size(), 0.0);   // the answer, pair layout
+    res = b;
+    const std::array<double, 6> bn2 = norms2(b, n3, pairs);
+    std::array<double, 6> bn{};
+    for (int l = 0; l < 6; ++l) bn[size_t(l)] = std::sqrt(bn2[size_t(l)]);
+    // a load whose right side is 0 (a homogeneous cell, shear in the plane of flat layers: the stress is already in
+    // equilibrium) is solved by e = 0, its relative residual is 0
+    auto relOf = [&](const std::vector<cd>& r) {
+        const std::array<double, 6> r2 = norms2(r, n3, pairs);
+        std::array<double, 6> o{};
+        for (int l = 0; l < count; ++l) o[size_t(l)] = bn[size_t(l)] > 0.0 ? std::sqrt(r2[size_t(l)]) / bn[size_t(l)] : 0.0;
+        return o;
+    };
+    // load l of `to` = load l of `from` + k x load l of `add` (no `add`: a copy)
+    auto setLoad = [&](std::vector<cd>& to, const std::vector<cd>& from, int l, const std::vector<cd>* add, double k) {
+        const size_t p = size_t(l / 2);
+        const bool im = l % 2 == 1;
+        for (size_t i = p * 6 * n3; i < (p * 6 + 6) * n3; ++i) {
+            const double v = (im ? from[i].imag() : from[i].real()) + (add ? k * (im ? (*add)[i].imag() : (*add)[i].real()) : 0.0);
+            to[i] = im ? cd(to[i].real(), v) : cd(v, to[i].imag());
+        }
+    };
+    // the same with a single-precision `add` (the correction as the GPU gave it)
+    auto setLoadRaw = [&](std::vector<cd>& to, const std::vector<cd>& from, int l, const std::vector<cf>& add, double k) {
+        const size_t p = size_t(l / 2);
+        const bool im = l % 2 == 1;
+        for (size_t i = p * 6 * n3; i < (p * 6 + 6) * n3; ++i) {
+            const double v = (im ? from[i].imag() : from[i].real()) + k * double(im ? add[i].imag() : add[i].real());
+            to[i] = im ? cd(to[i].real(), v) : cd(v, to[i].imag());
+        }
+    };
+    auto residual = [&] {
+        cpu.apply(e, res);
+        for (size_t i = 0; i < b.size(); ++i) res[i] = b[i] - res[i];
+        return relOf(res);
+    };
+    std::array<double, 6> rel = relOf(res);
+    std::array<int, 6> total{};
+    std::array<bool, 6> project{};
+    project.fill(true);
+    std::vector<cf> rhs(cpu.size()), xf;
+    int rounds = 0;
+    auto worst = [&] {
+        double w = 0.0;
+        for (int l = 0; l < count; ++l) w = std::max(w, rel[size_t(l)]);
+        return w;
+    };
+    auto mostIters = [&] { return *std::max_element(total.begin(), total.begin() + count); };
+    auto open = [&](int l) { return l < count && !(rel[size_t(l)] < bt.tol); };
+    auto anyOpen = [&] {
+        for (int l = 0; l < count; ++l)
+            if (open(l)) return true;
+        return false;
+    };
+    while (rounds < 1 + kOuterRounds && anyOpen() && mostIters() < bt.maxIter) {
+        // Each unfinished load's residual scaled to 1 is the right side of the correction; a finished one gets 0.
+        const std::array<double, 6> r2 = norms2(res, n3, pairs);
+        std::array<double, 6> s{};
+        for (int l = 0; l < count; ++l) s[size_t(l)] = open(l) && r2[size_t(l)] > 0.0 ? std::sqrt(r2[size_t(l)]) : 0.0;
+        for (int p = 0; p < pairs; ++p) {
+            const double a = s[size_t(2 * p)] > 0.0 ? 1.0 / s[size_t(2 * p)] : 0.0;
+            const double bb = s[size_t(2 * p + 1)] > 0.0 ? 1.0 / s[size_t(2 * p + 1)] : 0.0;
+            for (size_t i = size_t(p * 6) * n3; i < size_t(p * 6 + 6) * n3; ++i)
+                rhs[i] = cf(float(res[i].real() * a), float(res[i].imag() * bb));
+        }
+        const bool plain = rounds == 0 && contrast >= bt.refineBelowContrast;
+        gpu.setRhs(rhs);
+        std::array<double, 6> innerRel{};
+        std::array<int, 6> its{};
+        const std::array<double, 6> before = rel;
+        // The correction's own tolerance, relative to its right side: the plain round to `tol` (not below what
+        // single precision resolves: run past it, CG in float wanders off), a later round to what the worst load
+        // still lacks, at most 1e-3.
+        const double inner = plain ? std::max(bt.tol, kFloatFloor) : std::max(kInnerTol, std::min(0.5, 0.3 * bt.tol / worst()));
+        auto tick = [&](int, const float* st) {
+            if (progress)
+                for (int l = 0; l < count; ++l)
+                    if (s[size_t(l)] > 0.0)
+                        progress(first + l, total[size_t(l)] + int(st[ST_ITERS + l] + 0.5f),
+                                 before[size_t(l)] * double(st[ST_REL + l]));
+            return !(cancel && cancel->load());
+        };
+        if (!gpu.cg(inner, bt.maxIter - mostIters(), tick, innerRel, its)) return false;
+        for (int l = 0; l < count; ++l) total[size_t(l)] += its[size_t(l)];
+        ++rounds;
+        gpu.readX(xf);
+        const bool anyProjected = std::any_of(project.begin(), project.begin() + count, [](bool v) { return v; });
+        if (anyProjected) cpu.project(xf, d);
+        eOld = e;
+        resOld = res;
+        for (int l = 0; l < count; ++l)
+            if (s[size_t(l)] > 0.0) {
+                if (project[size_t(l)]) setLoad(e, eOld, l, &d, s[size_t(l)]);
+                else setLoadRaw(e, eOld, l, xf, s[size_t(l)]);
+            }
+        rel = residual();
+        // A projected correction that gained less than a factor 2: that load goes on with the corrections as they come.
+        bool again = false;
+        for (int l = 0; l < count; ++l)
+            if (s[size_t(l)] > 0.0 && project[size_t(l)] && open(l) && !(rel[size_t(l)] <= 0.5 * before[size_t(l)])) {
+                project[size_t(l)] = false;
+                setLoadRaw(e, eOld, l, xf, s[size_t(l)]);
+                again = true;
+            }
+        if (again) rel = residual();
+        // A load the round made worse (CG broke down in single precision) takes its correction back.
+        bool undone = false;
+        for (int l = 0; l < count; ++l) {
+            if (s[size_t(l)] == 0.0 || (rel[size_t(l)] <= before[size_t(l)] && std::isfinite(rel[size_t(l)]))) continue;
+            setLoad(e, eOld, l, nullptr, 0.0);
+            setLoad(res, resOld, l, nullptr, 0.0);
+            rel[size_t(l)] = before[size_t(l)];
+            undone = true;
+        }
+        if (progress)
+            for (int l = 0; l < count; ++l)
+                if (s[size_t(l)] > 0.0) progress(first + l, total[size_t(l)], rel[size_t(l)]);
+        if (cancel && cancel->load()) return false;
+        if (undone && !plain) break;   // the corrections stopped helping: what there is, is the answer
+    }
+    out.refinements = std::max(out.refinements, rounds - 1);
+    eOld.clear(); eOld.shrink_to_fit();
+    resOld.clear(); resOld.shrink_to_fit();
+    d.clear(); d.shrink_to_fit();
+    res.clear(); res.shrink_to_fit();
+    b.clear(); b.shrink_to_fit();
+
+    // Mean stress of every load and the share of the strain energy outside the soft phase, in double precision;
+    // the strain field E + e when asked for.
+    for (int l = 0; l < count; ++l) {
+        const int k = first + l;
+        out.residual[size_t(k)] = rel[size_t(l)];
+        out.iterations[size_t(k)] = total[size_t(l)];
+        const int p = l / 2;
+        const bool imag = l % 2 == 1;
+        const Vec6& E = loads[size_t(l)];
+        std::vector<float> field;
+        if (bt.keepStrain) field.resize(6 * n3);
+        double sum[6] = {}, softEnergy = 0.0, energy = 0.0;
+        for (size_t v = 0; v < n3; ++v) {
+            double eps[6];
+            for (int q = 0; q < 6; ++q) {
+                const cd& z = e[size_t(p * 6 + q) * n3 + v];
+                eps[q] = E[size_t(q)] + (imag ? z.imag() : z.real());
+                if (bt.keepStrain) field[size_t(q) * n3 + v] = float(eps[q]);
+            }
+            const int ph = bt.phase[v];
+            const Mat6& C = bt.materials[size_t(ph)];
+            double w = 0.0;
+            for (int i = 0; i < 6; ++i) {
+                double a = 0.0;
+                for (int j = 0; j < 6; ++j) a += C[size_t(i)][size_t(j)] * eps[j];
+                sum[i] += a;
+                w += eps[i] * a;
+            }
+            energy += w;
+            if (ph == bt.softPhase) softEnergy += w;
+        }
+        for (int i = 0; i < 6; ++i) out.meanStress[size_t(k)][size_t(i)] = sum[i] / double(n3);
+        out.softShare[size_t(k)] = energy != 0.0 ? (energy - softEnergy) / energy : 1.0;
+        if (bt.keepStrain) out.strain[size_t(k)] = std::move(field);
+    }
+    return true;
+}
 
 } // namespace
 
@@ -979,15 +1313,16 @@ bool supportedSize(int n)
     return n >= 2 && n <= 1024 && !radixPlan(n).empty();
 }
 
-size_t bytesNeeded(int n)
+size_t bytesNeeded(int n, int loads)
 {
     const size_t n3 = size_t(n) * size_t(n) * size_t(n);
-    return 4 * size_t(kFields) * n3 * sizeof(cf) + n3;
+    const int pairs = std::max(1, std::min(kMaxPairs, (loads + 1) / 2));
+    return 4 * size_t(6 * pairs) * n3 * sizeof(cf) + n3 * sizeof(int32_t);
 }
 
-Result solve(const Problem& pb, const Progress& progress, const std::atomic<bool>* cancel)
+BatchResult solveBatch(const Batch& bt, const LoadProgress& progress, const std::atomic<bool>* cancel)
 {
-    Result out;
+    BatchResult out;
     const auto clock = std::chrono::steady_clock::now();
     auto elapsed = [clock] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - clock).count(); };
     Context& c = context();
@@ -996,9 +1331,18 @@ Result solve(const Problem& pb, const Progress& progress, const std::atomic<bool
         out.error = c.info.reason;
         return out;
     }
-    const int n = pb.n;
-    if (!pb.solid || n < 2) {
+    const int n = bt.n;
+    const int count = int(bt.loads.size());
+    if (!bt.phase || n < 2) {
         out.error = "the cell is not an n x n x n field";
+        return out;
+    }
+    if (count < 1 || count > 6) {
+        out.error = "the GPU solver takes 1 to 6 loads at once, not " + std::to_string(count);
+        return out;
+    }
+    if (bt.materials.empty()) {
+        out.error = "no materials";
         return out;
     }
     if (!supportedSize(n)) {
@@ -1006,198 +1350,158 @@ Result solve(const Problem& pb, const Progress& progress, const std::atomic<bool
         return out;
     }
     const size_t n3 = size_t(n) * size_t(n) * size_t(n);
-    if (bytesNeeded(n) > c.info.globalBytes / 10 * 8 || size_t(kFields) * n3 * sizeof(cf) > c.info.maxAllocBytes) {
-        out.error = "a " + std::to_string(n) + "^3 cell needs " + std::to_string(bytesNeeded(n) >> 20) + " MB of GPU memory, "
-                    + c.info.name + " has " + std::to_string(c.info.globalBytes >> 20) + " MB";
+    std::vector<char> used(bt.materials.size(), 0);
+    for (size_t v = 0; v < n3; ++v) {
+        const int ph = bt.phase[v];
+        if (ph < 0 || size_t(ph) >= bt.materials.size()) {
+            out.error = "voxel " + std::to_string(v) + " has phase " + std::to_string(ph) + ", there are "
+                        + std::to_string(bt.materials.size()) + " materials";
+            return out;
+        }
+        used[size_t(ph)] = 1;
+    }
+    // softest against stiffest phase present (C11)
+    double lo = 0.0, hi = 0.0;
+    for (size_t k = 0; k < used.size(); ++k) {
+        if (!used[k]) continue;
+        const double c11 = bt.materials[k][0][0];
+        if (lo == 0.0 || c11 < lo) lo = c11;
+        hi = std::max(hi, c11);
+    }
+    const double contrast = hi > 0.0 ? lo / hi : 1.0;
+
+    // Two loads per complex field; when six together do not fit the GPU or the host budget, two at a time.
+    const size_t gpuBudget = c.info.globalBytes / 10 * 8;
+    auto fits = [&](int loads) {
+        const int pairs = (loads + 1) / 2;
+        return bytesNeeded(n, loads) <= gpuBudget && size_t(6 * pairs) * n3 * sizeof(cf) <= c.info.maxAllocBytes
+               && hostBytes(n, loads) <= kHostBudget;
+    };
+    int per = count;
+    if (!fits(per)) per = std::min(count, 2);
+    if (!fits(per)) {
+        out.error = "a " + std::to_string(n) + "^3 cell needs " + std::to_string(bytesNeeded(n, per) >> 20) + " MB of GPU memory and "
+                    + std::to_string(hostBytes(n, per) >> 20) + " MB of host memory, " + c.info.name + " has "
+                    + std::to_string(c.info.globalBytes >> 20) + " MB";
         return out;
     }
 
-    // The void: isotropic, E = eta x C11 of the solid, nu 0.3 (ffth::isotropic_C); D = solid - void.
-    const double ev = pb.voidEta * pb.Cs[0][0];
-    const double lam = ev * kVoidNu / ((1.0 + kVoidNu) * (1.0 - 2.0 * kVoidNu));
-    const double mu2 = ev / (1.0 + kVoidNu);
-    double Cv[6][6] = {}, D[6][6];
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j) Cv[i][j] = lam;
-    for (int i = 0; i < 6; ++i) Cv[i][i] += mu2;
-    for (int i = 0; i < 6; ++i)
-        for (int j = 0; j < 6; ++j) D[i][j] = pb.Cs[i][j] - Cv[i][j];
-
-    // Willot's rotated wave vector: sin(pi k / n) along its own axis times cos(pi k / n) along the others, the
-    // Nyquist index taken as sin = 1 (its sign; the mode is its own mirror), cos = 0.
+    // The wave vector per axis: Willot's rotated one (sin(pi k / n) along its own axis times cos(pi k / n) along the
+    // others, the Nyquist index taken as sin = 1 (its sign; the mode is its own mirror), cos = 0), or the continuous
+    // frequency (k for k <= n / 2, k - n above, as fft_homog.hpp's freq(); the scale does not matter).
     std::vector<double> rs(static_cast<size_t>(n)), rc(static_cast<size_t>(n));
     for (int k = 0; k < n; ++k) {
         const int kk = k <= n / 2 ? k : k - n;
-        const bool nyquist = n % 2 == 0 && 2 * std::abs(kk) == n;
-        const double a = M_PI * kk / n;
-        rs[size_t(k)] = nyquist ? (kk > 0 ? 1.0 : -1.0) : std::sin(a);
-        rc[size_t(k)] = nyquist ? 0.0 : std::cos(a);
+        if (bt.rotated) {
+            const bool nyquist = n % 2 == 0 && 2 * std::abs(kk) == n;
+            const double a = M_PI * kk / n;
+            rs[size_t(k)] = nyquist ? (kk > 0 ? 1.0 : -1.0) : std::sin(a);
+            rc[size_t(k)] = nyquist ? 0.0 : std::cos(a);
+        } else {
+            rs[size_t(k)] = double(kk);
+            rc[size_t(k)] = 1.0;
+        }
     }
+    std::vector<float> libf(bt.materials.size() * 36);
+    for (size_t k = 0; k < bt.materials.size(); ++k)
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j) libf[k * 36 + size_t(i * 6 + j)] = float(bt.materials[k][size_t(i)][size_t(j)]);
+
+    out.meanStress.assign(size_t(count), Vec6{});
+    out.strain.assign(size_t(count), {});
+    out.residual.assign(size_t(count), 0.0);
+    out.iterations.assign(size_t(count), 0);
+    out.softShare.assign(size_t(count), 1.0);
 
     std::lock_guard<std::mutex> lock(c.solving);
     try {
-        Program& prog = program(c, n);
-        GpuRun gpu(c, prog, pb, rs, rc, lam, mu2, D);
-
-        // Rounds of: the residual in double precision on the CPU -> conjugate gradients in single precision on the GPU
-        // for the correction -> e += correction and the true residual b - A e in double precision. The first round goes
-        // straight to `tol` while the void is at least `refineBelowEta` of the solid (with the 1e-4 void that is one
-        // round and a short second one), else to 1e-3 of its right side like every later round.
-        //
-        // The correction is first projected onto the compatible zero-mean strains (G : d, the operator's own projection,
-        // in double precision). The single-precision iterates carry rounding noise that is not a compatible strain; A sees
-        // only part of it, and the mean stress of the cell picked up the rest (12^3 cell, void 1e-4: C11 off by 2e-4 with
-        // the residual at 1e-9; 64^3 cells of dataset v1: E within 0.023 % of the stored answer, against 0.0003 % with
-        // the projection). The projection takes that noise out of e, and the next round restores what it held up, so the
-        // answer is the compatible solution the CPU solver's double-precision CG converges to. With a 1e-6 void the noise
-        // is no longer small: the strains of the void are ~1e6 times the solid's and the rounding of the FFT spreads a
-        // share of them over the solid, so a projected correction undoes most of its own gain (a 64^3 mycelium cell:
-        // rounds of 2 500 steps that gained a factor 2). When a projected round gains less than a factor 2 on a load, that
-        // load takes the correction as the GPU gave it, and the later rounds do the same - the scheme of the PyTorch
-        // solver, which reproduces the dataset to 0.003 % on such cells.
-        CpuOperator cpu(pb, rs, rc, lam, mu2, D);
-        std::vector<cd> E(cpu.size(), 0.0), b, res, eOld, resOld, Ae, d;
-        for (int p = 0; p < 3; ++p) {
-            std::fill_n(E.begin() + std::ptrdiff_t(size_t(p * 6 + 2 * p) * n3), n3, cd(1.0, 0.0));
-            std::fill_n(E.begin() + std::ptrdiff_t(size_t(p * 6 + 2 * p + 1) * n3), n3, cd(0.0, 1.0));
-        }
-        cpu.apply(E, b);
-        for (cd& v : b) v = -v;
-        std::vector<cd> e(cpu.size(), 0.0);   // the answer, pair layout
-        res = b;
-        const std::array<double, 6> bn2 = norms2(b, n3);
-        std::array<double, 6> bn{};
-        for (int l = 0; l < 6; ++l) bn[size_t(l)] = std::sqrt(bn2[size_t(l)]);
-        // a load whose right side is 0 (shear in the plane of flat layers: the stress is already in equilibrium) is
-        // solved by e = 0, its relative residual is 0
-        auto relOf = [&](const std::vector<cd>& r) {
-            const std::array<double, 6> r2 = norms2(r, n3);
-            std::array<double, 6> o{};
-            for (int l = 0; l < 6; ++l) o[size_t(l)] = bn[size_t(l)] > 0.0 ? std::sqrt(r2[size_t(l)]) / bn[size_t(l)] : 0.0;
-            return o;
-        };
-        // load l of `to` = load l of `from` + k x load l of `add` (no `add`: a copy)
-        auto setLoad = [&](std::vector<cd>& to, const std::vector<cd>& from, int l, const std::vector<cd>* add, double k) {
-            const size_t p = size_t(l / 2);
-            const bool im = l % 2 == 1;
-            for (size_t i = p * 6 * n3; i < (p * 6 + 6) * n3; ++i) {
-                const double v = (im ? from[i].imag() : from[i].real()) + (add ? k * (im ? (*add)[i].imag() : (*add)[i].real()) : 0.0);
-                to[i] = im ? cd(to[i].real(), v) : cd(v, to[i].imag());
+        for (int first = 0; first < count; first += per) {
+            const int k = std::min(per, count - first);
+            if (!solveChunk(c, bt, first, k, libf, contrast, rs, rc, progress, cancel, out)) {
+                out.cancelled = true;
+                out.seconds = elapsed();
+                out.strain.clear();
+                return out;
             }
-        };
-        auto residual = [&] {
-            cpu.apply(e, Ae);
-            for (size_t i = 0; i < b.size(); ++i) res[i] = b[i] - Ae[i];
-            return relOf(res);
-        };
-        std::array<double, 6> rel = relOf(res);
-        std::array<int, 6> total{};
-        std::array<bool, 6> project{};
-        project.fill(true);
-        std::vector<cf> rhs(cpu.size()), xf;
-        std::vector<cd> raw;
-        int rounds = 0, steps = 0;
-        auto worst = [&] { return *std::max_element(rel.begin(), rel.end()); };
-        auto mostIters = [&] { return *std::max_element(total.begin(), total.end()); };
-        auto open = [&](int l) { return !(rel[size_t(l)] < pb.tol); };
-        auto stopped = [&] {
-            out.cancelled = true;
-            out.seconds = elapsed();
-            return out;
-        };
-        while (rounds < 1 + kOuterRounds && std::any_of(rel.begin(), rel.end(), [&](double r) { return !(r < pb.tol); })
-               && mostIters() < pb.maxIter) {
-            // Each unfinished load's residual scaled to 1 is the right side of the correction; a finished one gets 0.
-            const std::array<double, 6> r2 = norms2(res, n3);
-            std::array<double, 6> s{};
-            for (int l = 0; l < 6; ++l) s[size_t(l)] = open(l) && r2[size_t(l)] > 0.0 ? std::sqrt(r2[size_t(l)]) : 0.0;
-            for (int p = 0; p < 3; ++p) {
-                const double a = s[size_t(2 * p)] > 0.0 ? 1.0 / s[size_t(2 * p)] : 0.0;
-                const double bb = s[size_t(2 * p + 1)] > 0.0 ? 1.0 / s[size_t(2 * p + 1)] : 0.0;
-                for (size_t i = size_t(p * 6) * n3; i < size_t(p * 6 + 6) * n3; ++i)
-                    rhs[i] = cf(float(res[i].real() * a), float(res[i].imag() * bb));
-            }
-            const bool plain = rounds == 0 && pb.voidEta >= pb.refineBelowEta;
-            gpu.setRhs(rhs);
-            std::array<double, 6> innerRel{};
-            std::array<int, 6> its{};
-            // The correction's own tolerance, relative to its right side: the plain round to `tol` (not below what
-            // single precision resolves: run past it, CG in float wanders off), a later round to what the worst load
-            // still lacks, at most 1e-3.
-            const double inner = plain ? std::max(pb.tol, kFloatFloor) : std::max(kInnerTol, std::min(0.5, 0.3 * pb.tol / worst()));
-            if (!gpu.cg(inner, pb.maxIter - mostIters(), plain ? -1.0 : worst(), innerRel, its, steps, progress, cancel))
-                return stopped();
-            for (int l = 0; l < 6; ++l) total[size_t(l)] += its[size_t(l)];
-            ++rounds;
-            gpu.readX(xf);
-            raw.assign(xf.begin(), xf.end());
-            const bool anyProjected = std::any_of(project.begin(), project.end(), [](bool v) { return v; });
-            if (anyProjected) cpu.project(xf, d);
-            eOld = e;
-            resOld = res;
-            const std::array<double, 6> before = rel;
-            for (int l = 0; l < 6; ++l)
-                if (s[size_t(l)] > 0.0) setLoad(e, eOld, l, project[size_t(l)] ? &d : &raw, s[size_t(l)]);
-            rel = residual();
-            // A projected correction that gained less than a factor 2: that load goes on with the corrections as they come.
-            bool again = false;
-            for (int l = 0; l < 6; ++l)
-                if (s[size_t(l)] > 0.0 && project[size_t(l)] && open(l) && !(rel[size_t(l)] <= 0.5 * before[size_t(l)])) {
-                    project[size_t(l)] = false;
-                    setLoad(e, eOld, l, &raw, s[size_t(l)]);
-                    again = true;
-                }
-            if (again) rel = residual();
-            // A load the round made worse (CG broke down in single precision) takes its correction back.
-            bool undone = false;
-            for (int l = 0; l < 6; ++l) {
-                if (s[size_t(l)] == 0.0 || (rel[size_t(l)] <= before[size_t(l)] && std::isfinite(rel[size_t(l)]))) continue;
-                setLoad(e, eOld, l, nullptr, 0.0);
-                setLoad(res, resOld, l, nullptr, 0.0);
-                rel[size_t(l)] = before[size_t(l)];
-                undone = true;
-            }
-            if (cancel && cancel->load()) return stopped();
-            if (undone && !plain) break;   // the corrections stopped helping: what there is, is the answer
         }
-        out.refinements = std::max(0, rounds - 1);
-        for (int l = 0; l < 6; ++l) {
-            out.residual[l] = rel[size_t(l)];
-            out.iterations[l] = total[size_t(l)];
-        }
-        out.converged = std::all_of(std::begin(out.residual), std::end(out.residual), [&](double r) { return r < pb.tol; });
-
-        // Mean stress of every load (a column of C) and the solid's share of the strain energy, in double precision.
-        for (int l = 0; l < 6; ++l) {
-            const int p = l / 2;
-            const bool imag = l % 2 == 1;
-            double sum[6] = {}, solidEnergy = 0.0, energy = 0.0;
-            for (size_t v = 0; v < n3; ++v) {
-                double eps[6];
-                for (int k = 0; k < 6; ++k) {
-                    const cd& z = e[size_t(p * 6 + k) * n3 + v];
-                    eps[k] = (k == l ? 1.0 : 0.0) + (imag ? z.imag() : z.real());
-                }
-                const bool solid = pb.solid[v] != 0;
-                double sig[6];
-                for (int i = 0; i < 6; ++i) {
-                    double a = 0.0;
-                    for (int j = 0; j < 6; ++j) a += (solid ? pb.Cs[i][j] : Cv[i][j]) * eps[j];
-                    sig[i] = a;
-                    sum[i] += a;
-                    energy += eps[i] * a;
-                }
-                if (solid)
-                    for (int i = 0; i < 6; ++i) solidEnergy += eps[i] * sig[i];
-            }
-            for (int i = 0; i < 6; ++i) out.C[i][l] = sum[i] / double(n3);
-            out.share[l] = energy != 0.0 ? solidEnergy / energy : 0.0;
-        }
+        out.converged = std::all_of(out.residual.begin(), out.residual.end(), [&](double r) { return r < bt.tol; });
         out.ok = true;
     } catch (const std::exception& ex) {
         out.error = ex.what();
+        out.strain.clear();
     }
     out.seconds = elapsed();
+    return out;
+}
+
+Result solve(const Problem& pb, const Progress& progress, const std::atomic<bool>* cancel)
+{
+    // The solid / void cell of the Neural tab as a batch: phase 0 the void (isotropic, E = voidEta x C11 of the solid,
+    // nu 0.3, as ffth::isotropic_C), phase 1 the solid, the six unit Mandel strains, Willot's scheme.
+    Result out;
+    const int n = pb.n;
+    if (!pb.solid || n < 2) {
+        out.error = "the cell is not an n x n x n field";
+        out.device = device().name;
+        return out;
+    }
+    const size_t n3 = size_t(n) * size_t(n) * size_t(n);
+    std::vector<int32_t> phase(n3);
+    for (size_t v = 0; v < n3; ++v) phase[v] = pb.solid[v] != 0 ? 1 : 0;
+    const double ev = pb.voidEta * pb.Cs[0][0];
+    const double lam = ev * kVoidNu / ((1.0 + kVoidNu) * (1.0 - 2.0 * kVoidNu));
+    const double mu2 = ev / (1.0 + kVoidNu);
+    Mat6 Cv{}, Cs{};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) Cv[size_t(i)][size_t(j)] = lam;
+    for (int i = 0; i < 6; ++i) Cv[size_t(i)][size_t(i)] += mu2;
+    for (int i = 0; i < 6; ++i)
+        for (int j = 0; j < 6; ++j) Cs[size_t(i)][size_t(j)] = pb.Cs[i][j];
+    Batch bt;
+    bt.n = n;
+    bt.phase = phase.data();
+    bt.materials = { Cv, Cs };
+    for (int l = 0; l < 6; ++l) {
+        Vec6 E{};
+        E[size_t(l)] = 1.0;
+        bt.loads.push_back(E);
+    }
+    bt.rotated = true;
+    bt.tol = pb.tol;
+    bt.maxIter = pb.maxIter;
+    // the old rule "refine below a void of refineBelowEta" in terms of C11 against C11 (C11 of the void = 1.346 E)
+    bt.refineBelowContrast = pb.refineBelowEta * Cv[0][0] / std::max(ev, 1e-300);
+    bt.softPhase = 0;
+    bt.keepStrain = false;
+
+    // progress as before: CG steps of the solve, the largest residual, loads below tol
+    std::array<double, 6> last{};
+    last.fill(1.0);
+    std::array<int, 6> steps{};
+    LoadProgress lp;
+    if (progress)
+        lp = [&](int load, int s, double r) {
+            last[size_t(load)] = r;
+            steps[size_t(load)] = s;
+            const double worst = *std::max_element(last.begin(), last.end());
+            const int done = int(std::count_if(last.begin(), last.end(), [&](double x) { return x < pb.tol; }));
+            progress(*std::max_element(steps.begin(), steps.end()), worst, done);
+        };
+    const BatchResult r = solveBatch(bt, lp, cancel);
+    out.ok = r.ok;
+    out.cancelled = r.cancelled;
+    out.error = r.error;
+    out.device = r.device;
+    out.seconds = r.seconds;
+    out.refinements = r.refinements;
+    out.converged = r.converged;
+    if (r.ok)
+        for (int l = 0; l < 6; ++l) {
+            for (int i = 0; i < 6; ++i) out.C[i][l] = r.meanStress[size_t(l)][size_t(i)];
+            out.share[l] = r.softShare[size_t(l)];
+            out.residual[l] = r.residual[size_t(l)];
+            out.iterations[l] = r.iterations[size_t(l)];
+        }
     return out;
 }
 

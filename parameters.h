@@ -210,6 +210,8 @@ class Parameters : public QObject
     Q_PROPERTY(QString fft_scheme READ getFftScheme WRITE setFftScheme NOTIFY fftSchemeChanged)
     Q_PROPERTY(double  fft_tol      READ getFftTol     WRITE setFftTol     NOTIFY fftSchemeChanged)
     Q_PROPERTY(int     fft_max_iter READ getFftMaxIter WRITE setFftMaxIter NOTIFY fftSchemeChanged)
+    // FFT load cases on the graphics card (OpenCL, fft_gpu_solver.h) when there is one; CLI --fft_gpu.
+    Q_PROPERTY(bool    fft_gpu      READ getFftGpu     WRITE setFftGpu     NOTIFY fftSchemeChanged)
 
     Q_PROPERTY(QString texture_preset  READ getTexturePreset  WRITE setTexturePreset  NOTIFY textureSettingsChanged)
     Q_PROPERTY(double  texture_scatter READ getTextureScatter WRITE setTextureScatter NOTIFY textureSettingsChanged)
@@ -593,6 +595,8 @@ public:
     int    getFftMaxIter() const { return fft_max_iter; }
     Q_INVOKABLE void setFftTol(double value);
     double getFftVoidEta() const { return fft_void_eta; }
+    bool getFftGpu() const { return fft_gpu; }
+    Q_INVOKABLE void setFftGpu(bool value);
     Q_INVOKABLE void setFftVoidEta(double value);
     QString getFftDiscretization() const { return fft_discretization; }
     Q_INVOKABLE void setFftDiscretization(const QString& value);
@@ -750,6 +754,7 @@ public:
     static double  fft_tol;
     static int     fft_max_iter;
     static double  fft_void_eta;      // stiffness of the void phase as a fraction of the solid's C11
+    static bool    fft_gpu;           // solve the FFT load cases on the GPU when there is one
     static QString fft_discretization; // "continuous" (Moulinec-Suquet) | "rotated" (Willot)
 
     /**

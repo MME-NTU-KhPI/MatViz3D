@@ -83,6 +83,7 @@ QString Commandline_Parser::buildApplicationDescription()
     desc += "  --fft_discretization:    continuous (Moulinec-Suquet, default) | rotated (Willot 2015: converges for true pores, cleaner fields at walls)\n";
     desc += "  --fft_void_eta:          stiffness of the void phase as a fraction of the solid C11 (default: 1e-4). Very soft cells need 1e-6..1e-8:\n"
             "                           the fictitious void stiffness otherwise carries part of the result (see solid_energy_share in the output)\n";
+    desc += "  --fft_gpu:               1 (default) | 0  - solve the FFT load cases on the GPU (OpenCL) when there is one, else on the CPU\n";
     desc += "  --composite_dim:         1d (fibers along Z) | 2d (along X, Y) | 3d (along X, Y, Z)\n";
     desc += "  --composite_packing:     square | hexagonal\n";
     {
@@ -476,6 +477,8 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
         "Aliases: ms, willot.", "disc"));
     parser.addOption(QCommandLineOption("fft_void_eta",
         "[Stress] Void phase stiffness as a fraction of the solid C11 (default: 1e-4; 1e-6..1e-8 for very soft cells).", "eta"));
+    parser.addOption(QCommandLineOption("fft_gpu",
+        "[Stress] Solve the FFT load cases on the GPU (OpenCL) when there is one: 1 (default) or 0 (CPU).", "on"));
     parser.addOption(QCommandLineOption("eps",
         "[Stress] Prescribed macroscopic strain tensor for '--stress_mode single': exx,eyy,ezz,exy,eyz,exz", "strains"));
     parser.addOption(QCommandLineOption("num_rnd_loads",
@@ -751,6 +754,7 @@ void Commandline_Parser::printJsonHelp()
     addOpt("fft_void_eta", "Stress", "double", "eta", "1e-4", "Void phase stiffness as a fraction of the solid C11");
     addOpt("fft_discretization", "Stress", "string", "disc", "continuous", "Green operator discretization: continuous (Moulinec-Suquet) | rotated (Willot 2015, robust for pores)", QStringList() << "continuous" << "rotated");
     addOpt("fft_max_iter", "Stress", "int", "n", "1000", "FFT iteration cap per load case");
+    addOpt("fft_gpu", "Stress", "bool", "on", "1", "Solve the FFT load cases on the GPU (OpenCL) when there is one; 0 = CPU");
     addOpt("eps", "Stress", "string", "strains", "", "Applied strain tensor for --stress_mode single: exx,eyy,ezz,exy,eyz,exz");
     addOpt("num_rnd_loads", "Stress", "uint", "count", "150", "Number of random loads for Hill yield criterion fit in dataset mode");
     addOpt("local_criterion", "Stress", "string", "criterion", "auto", "Local yield criterion for dataset yield points (auto: per algorithm)", QStringList() << "auto" << "schmid" << "vonmises");
@@ -1446,6 +1450,12 @@ bool Commandline_Parser::applyParameter(const QString& key, const QString& value
             return setErr(QString("Option fft_discretization expects continuous (ms) or rotated (willot); got \"%1\"").arg(value));
         }
         params->setFftDiscretization(v);
+        return true;
+    }
+    if (normKey == "fft_gpu") {
+        bool b = true;
+        if (!parseBool(b)) return false;
+        params->setFftGpu(b);
         return true;
     }
     if (normKey == "fft_void_eta") {
@@ -2155,6 +2165,7 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
     if (parser.isSet("fft_void_eta"))            if (!applyCliOption("fft_void_eta", parser.value("fft_void_eta"))) return false;
     if (parser.isSet("fft_discretization"))      if (!applyCliOption("fft_discretization", parser.value("fft_discretization"))) return false;
     if (parser.isSet("fft_max_iter"))            if (!applyCliOption("fft_max_iter", parser.value("fft_max_iter"))) return false;
+    if (parser.isSet("fft_gpu"))                 if (!applyCliOption("fft_gpu", parser.value("fft_gpu"))) return false;
     if (parser.isSet("local_criterion"))         if (!applyCliOption("local_criterion", parser.value("local_criterion"))) return false;
     if (parser.isSet("hill_space"))              if (!applyCliOption("hill_space", parser.value("hill_space"))) return false;
     if (parser.isSet("yield_stress"))            if (!applyCliOption("yield_stress", parser.value("yield_stress"))) return false;

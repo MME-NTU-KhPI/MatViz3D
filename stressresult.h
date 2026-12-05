@@ -104,6 +104,8 @@ struct StiffnessMatrixResult
 
     bool isFFT           = false;
     int  totalIterations = 0;   // FFT only; 0 for ANSYS
+    QString backend;     // FFT: the GPU the loads were solved on, empty = CPU
+    QString cpuReason;   // FFT: why the CPU solved them (no GPU, grid size, turned off), empty on the GPU
 
     // Strain-concentration (sensitivity) index, FFT only:
     // <|eps|^2>_solid / |<eps>_solid|^2 per unit load, and their mean. 1 when
@@ -165,6 +167,8 @@ struct SingleShotResult
     double von_mises        = 0.0;
     int    iterations       = 0;    // FFT iteration count; 0 for ANSYS
     double error             = 0.0; // FFT equilibrium error; 0 for ANSYS
+    QString backend;                // FFT: the GPU it was solved on, empty = CPU
+    QString cpuReason;              // FFT: why the CPU solved it, empty on the GPU
 
     // Populated only by the matching solver, for 3D field visualization
     // (OpenGLWidgetQML::showAnsysField()/showFFTField()). Null when that

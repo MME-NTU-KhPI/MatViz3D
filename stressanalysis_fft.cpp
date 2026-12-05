@@ -1,5 +1,6 @@
 #include "stressanalysis_fft.h"
 #include "fft_solver_session.hpp"
+#include "fft_gpu_solver.h"
 #include "hdf5wrapper.h"
 #include "parameters.h"
 
@@ -84,6 +85,7 @@ StressAnalysisFFT::StressAnalysisFFT()
     fft_void_eta = Parameters::fft_void_eta;
     fft_discretization = Parameters::fft_discretization;
     fft_max_iter = Parameters::fft_max_iter;
+    use_gpu      = Parameters::fft_gpu;
 }
 
 // Maps the user's scheme name onto the session and says which scheme will
@@ -99,6 +101,92 @@ static void applyScheme(FFTSolverSession& session, const QString& scheme)
                .arg(session.scheme_name(), s.isEmpty() ? QStringLiteral("auto") : s)
                .arg(session.phase_contrast(), 0, 'g', 3)
                .arg(session.solid_fraction(), 0, 'f', 3);
+}
+
+// Hands the session's load cases to the GPU when there is one (fft_gpu_solver.h: OpenCL, the program's own
+// kernels, single precision with a double-precision check on the CPU). The backend is reported through
+// sa.onBackend at once - including why the CPU is used - and again when the GPU fails during the run, in which
+// case the session goes on with the CPU homogenizer by itself.
+static_assert(sizeof(int) == sizeof(int32_t), "grain ids are passed to the GPU as 32-bit integers");
+static void attachGpu(StressAnalysisFFT& sa, FFTSolverSession& session, int N)
+{
+    sa.lastDevice.clear();
+    sa.lastCpuReason.clear();
+    auto report = [&sa](const QString& device, const QString& why) {
+        sa.lastDevice = device;
+        sa.lastCpuReason = why;
+        if (device.isEmpty()) qWarning().noquote() << "[StressAnalysisFFT] solving on the CPU:" << why;
+        else qInfo().noquote() << "[StressAnalysisFFT] solving on the GPU:" << device;
+        if (sa.onBackend) sa.onBackend(device, why);
+    };
+    if (!sa.use_gpu) {
+        report(QString(), QStringLiteral("the GPU is turned off (--fft_gpu 0 or the GPU box in Stress Analysis)"));
+        return;
+    }
+    const fftgpu::Device d = fftgpu::device();
+    if (!d.available) {
+        report(QString(), QString::fromStdString(d.reason));
+        return;
+    }
+    if (!fftgpu::supportedSize(N)) {
+        report(QString(), QStringLiteral("grid %1^3 - the GPU solver takes 2^a 3^b 5^c 7^d voxels per edge "
+                                         "(40, 48, 50, 60, 64, 70, 80, 96, 100, 112, 120, 128, ...)").arg(N));
+        return;
+    }
+    report(QString::fromStdString(d.name), QString());
+    session.set_batch_solver(
+        [](const FFTSolverSession::BatchRequest& q) {
+            fftgpu::Batch b;
+            b.n = q.n;
+            b.phase = reinterpret_cast<const int32_t*>(q.phase->data());
+            b.materials = *q.lib;
+            b.loads = q.loads;
+            b.rotated = q.rotated;
+            b.tol = q.tol;
+            b.maxIter = q.max_iter;
+            b.softPhase = 0;          // grain id 0 is the void
+            b.keepStrain = true;
+            fftgpu::LoadProgress progress;
+            if (q.on_iter) progress = q.on_iter;
+            fftgpu::BatchResult r = fftgpu::solveBatch(b, progress);
+            FFTSolverSession::BatchAnswer a;
+            a.ok = r.ok;
+            a.error = r.error;
+            a.device = r.device;
+            if (r.ok) {
+                int most = 0;
+                double worst = 0.0;
+                for (size_t l = 0; l < r.residual.size(); ++l) {
+                    most = std::max(most, r.iterations[l]);
+                    worst = std::max(worst, r.residual[l]);
+                }
+                // Far from the tolerance: the single-precision solve could not do this cell, the CPU (double
+                // precision) takes it over. Seen with the continuous discretization on a porous cell, where the
+                // averaged projection of the Nyquist modes leaves the operator badly conditioned (the CPU needs
+                // 3 000 - 15 000 CG steps there; the rotated scheme converges in a few hundred on the GPU).
+                if (!(worst <= 100.0 * q.tol)) {
+                    a.ok = false;
+                    a.error = QString("it did not converge (residual %1 after %2 CG steps)%3")
+                                  .arg(worst, 0, 'e', 1).arg(most)
+                                  .arg(q.rotated ? QString()
+                                                 : QStringLiteral("; for porous cells use the rotated (Willot) discretization, "
+                                                                  "--fft_discretization rotated"))
+                                  .toStdString();
+                    return a;
+                }
+                qInfo().noquote() << QString("[StressAnalysisFFT] GPU: %1 load(s) on %2 in %3 s, %4 CG steps (most), "
+                                             "residual %5 (worst), %6 refinement round(s)%7")
+                                         .arg(r.residual.size()).arg(QString::fromStdString(r.device))
+                                         .arg(r.seconds, 0, 'f', 2).arg(most).arg(worst, 0, 'e', 2).arg(r.refinements)
+                                         .arg(r.converged ? QString() : QStringLiteral(" - NOT converged to the tolerance"));
+                a.mean_stress = r.meanStress;
+                a.strain = std::move(r.strain);
+                a.iterations = r.iterations;
+                a.residual = r.residual;
+            }
+            return a;
+        },
+        [report](const std::string& why) { report(QString(), QStringLiteral("the GPU solve failed: ") + QString::fromStdString(why)); });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -199,6 +287,9 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numP
     qDebug() << "[StressAnalysisFFT] discretization =" << session.discretization_name() << " void eta =" << fft_void_eta;
     qDebug() << "[StressAnalysisFFT] grains =" << nGrains
              << " solid fraction =" << session.solid_fraction();
+    attachGpu(*this, session, N);
+    if (session.batch_active())
+        qInfo() << "[StressAnalysisFFT] GPU: the six unit loads are solved together, every later load case is their superposition";
 
     // ── PHASE 1.0 : elastic compliance S ────────────────────────────────────
     qDebug() << "\n[StressAnalysisFFT] ╔══════════════════════════════════════════════╗";
@@ -474,9 +565,12 @@ SingleShotResult StressAnalysisFFT::solveSingleLoadCase(short int numCubes, shor
     qDebug() << "[StressAnalysisFFT]   [DEBUG] solid_fraction =" << session.solid_fraction()
              << " tol =" << fft_tol << " max_iter =" << fft_max_iter;
 
+    attachGpu(*this, session, N);
     Vec6 e{}; for (int i = 0; i < 6; ++i) e[i] = eps[i];
     std::vector<Vec6> voxel_strain_eng;
     auto r = session.solveLoadCaseFull(e, voxel_strain_eng, onIter);
+    out.backend   = session.batch_active() ? lastDevice : QString();
+    out.cpuReason = lastCpuReason;
 
     for (int i = 0; i < 6; ++i) out.macro_stress[i] = r.macro_stress[i];
     out.von_mises  = vonMisesPipeline(out.macro_stress);
@@ -590,6 +684,18 @@ StiffnessMatrixResult StressAnalysisFFT::computeStiffnessMatrix(short int numCub
              << " solid fraction =" << session.solid_fraction()
              << " tol =" << fft_tol << " max_iter =" << fft_max_iter
              << " textureComponents =" << (int)Parameters::textureComponents.size();
+
+    // On the GPU the six loads are solved together first; the loop below then reads each column off them.
+    attachGpu(*this, session, N);
+    if (session.batch_active()) {
+        // the unit loads come in Mandel order (xx, yy, zz, yz, xz, xy); the plot's series are the pipeline's
+        static const int toPipeline[6] = {0, 1, 2, 4, 5, 3};
+        std::function<void(int, int, double)> cb;
+        if (onIter) cb = [&onIter](int k, int it, double err) { onIter(toPipeline[k], it, err); };
+        session.prepare_unit_fields(cb);
+    }
+    r.backend   = session.batch_active() ? lastDevice : QString();
+    r.cpuReason = lastCpuReason;
 
     static const char* comp_names[6] = {"exx", "eyy", "ezz", "gxy", "gyz", "gxz"};
     double C[6][6] = {{0}};

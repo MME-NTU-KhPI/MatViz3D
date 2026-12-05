@@ -61,6 +61,14 @@ public:
     int    num_calib   = 150;   // calibration load cases in phase 1.5
     double strain_val  = 1e-04; // strain amplitude for all load cases
 
+    // Solve the load cases on the graphics card when there is one (fft_gpu_solver.h; Parameters::fft_gpu, CLI
+    // --fft_gpu). onBackend is called from the solving thread as soon as the backend is known, and again when the
+    // GPU fails and the CPU takes over: (GPU name or empty, why the CPU is used or empty). lastDevice /
+    // lastCpuReason hold the same after a solve.
+    bool use_gpu = true;
+    std::function<void(const QString& device, const QString& cpuReason)> onBackend;
+    QString lastDevice, lastCpuReason;
+
 private:
     HillCriterion m_hill;
 
