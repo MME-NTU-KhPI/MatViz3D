@@ -31,6 +31,8 @@ class StressAnalysisController : public QObject
     // FFT on the GPU: the box (Parameters::fft_gpu), the GPU found (or why there is none), and for the running /
     // last FFT solve the GPU it runs on (empty = CPU) and why the CPU solves it (the red alert; empty on the GPU).
     Q_PROPERTY(bool    fftGpu        READ fftGpu        WRITE setFftGpu NOTIFY backendChanged)
+    // FFT discretization (Parameters::fft_discretization): auto | continuous | rotated
+    Q_PROPERTY(QString fftDiscretization READ fftDiscretization WRITE setFftDiscretization NOTIFY backendChanged)
     Q_PROPERTY(QString gpuDevice     READ gpuDevice     CONSTANT)
     Q_PROPERTY(bool    gpuAvailable  READ gpuAvailable  CONSTANT)
     Q_PROPERTY(QString solverBackend READ solverBackend NOTIFY backendChanged)
@@ -88,6 +90,8 @@ public:
 
     bool    fftGpu() const;
     void    setFftGpu(bool on);
+    QString fftDiscretization() const;
+    void    setFftDiscretization(const QString& d);
     QString gpuDevice() const;
     bool    gpuAvailable() const;
     QString solverBackend() const { return m_solverBackend; }

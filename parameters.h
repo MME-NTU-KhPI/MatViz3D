@@ -755,7 +755,7 @@ public:
     static int     fft_max_iter;
     static double  fft_void_eta;      // stiffness of the void phase as a fraction of the solid's C11
     static bool    fft_gpu;           // solve the FFT load cases on the GPU when there is one
-    static QString fft_discretization; // "continuous" (Moulinec-Suquet) | "rotated" (Willot)
+    static QString fft_discretization; // "auto" (rotated for a cell with pores, else continuous) | "continuous" (Moulinec-Suquet) | "rotated" (Willot)
 
     /**
      * @brief Periodic wrap rank (0..3) of the current structure under 6-connectivity,

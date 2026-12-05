@@ -88,6 +88,20 @@ StressAnalysisFFT::StressAnalysisFFT()
     use_gpu      = Parameters::fft_gpu;
 }
 
+// "rotated" = Willot's discretization, "continuous" = Moulinec-Suquet, "auto" = Willot for a cell with pores (the
+// continuous operator stalls or gives negative moduli on true pores, and on the GPU it does not converge in single
+// precision) and Moulinec-Suquet for a dense one (polycrystals, composites: the results as before).
+static void applyDiscretization(FFTSolverSession& session, const QString& disc)
+{
+    const QString d = disc.trimmed().toLower();
+    const bool rotated = d == "rotated" || (d == "auto" && session.solid_fraction() < 1.0);
+    session.set_discretization(rotated ? ffth::FFTHomogenizer::Discretization::Rotated
+                                       : ffth::FFTHomogenizer::Discretization::Continuous);
+    if (d == "auto")
+        qInfo().noquote() << QString("[StressAnalysisFFT] discretization auto -> %1 (solid fraction %2)")
+                                 .arg(session.discretization_name()).arg(session.solid_fraction(), 0, 'f', 3);
+}
+
 // Maps the user's scheme name onto the session and says which scheme will
 // actually run, since "auto" decides from the structure.
 static void applyScheme(FFTSolverSession& session, const QString& scheme)
@@ -169,8 +183,8 @@ static void attachGpu(StressAnalysisFFT& sa, FFTSolverSession& session, int N)
                     a.error = QString("it did not converge (residual %1 after %2 CG steps)%3")
                                   .arg(worst, 0, 'e', 1).arg(most)
                                   .arg(q.rotated ? QString()
-                                                 : QStringLiteral("; for porous cells use the rotated (Willot) discretization, "
-                                                                  "--fft_discretization rotated"))
+                                                 : QStringLiteral("; for porous cells use the rotated (Willot) scheme "
+                                                                  "(Scheme: Auto or Rotated, --fft_discretization auto | rotated)"))
                                   .toStdString();
                     return a;
                 }
@@ -282,8 +296,7 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numP
     session.set_tolerance(fft_tol);
     session.set_max_iters(fft_max_iter);
     applyScheme(session, fft_scheme);
-    session.set_discretization(fft_discretization == "rotated" ? ffth::FFTHomogenizer::Discretization::Rotated
-                                                               : ffth::FFTHomogenizer::Discretization::Continuous);
+    applyDiscretization(session, fft_discretization);
     qDebug() << "[StressAnalysisFFT] discretization =" << session.discretization_name() << " void eta =" << fft_void_eta;
     qDebug() << "[StressAnalysisFFT] grains =" << nGrains
              << " solid fraction =" << session.solid_fraction();
@@ -559,8 +572,7 @@ SingleShotResult StressAnalysisFFT::solveSingleLoadCase(short int numCubes, shor
     session.set_tolerance(fft_tol);
     session.set_max_iters(fft_max_iter);
     applyScheme(session, fft_scheme);
-    session.set_discretization(fft_discretization == "rotated" ? ffth::FFTHomogenizer::Discretization::Rotated
-                                                               : ffth::FFTHomogenizer::Discretization::Continuous);
+    applyDiscretization(session, fft_discretization);
     qDebug() << "[StressAnalysisFFT] discretization =" << session.discretization_name() << " void eta =" << fft_void_eta;
     qDebug() << "[StressAnalysisFFT]   [DEBUG] solid_fraction =" << session.solid_fraction()
              << " tol =" << fft_tol << " max_iter =" << fft_max_iter;
@@ -677,8 +689,7 @@ StiffnessMatrixResult StressAnalysisFFT::computeStiffnessMatrix(short int numCub
     session.set_tolerance(fft_tol);
     session.set_max_iters(fft_max_iter);
     applyScheme(session, fft_scheme);
-    session.set_discretization(fft_discretization == "rotated" ? ffth::FFTHomogenizer::Discretization::Rotated
-                                                               : ffth::FFTHomogenizer::Discretization::Continuous);
+    applyDiscretization(session, fft_discretization);
     qDebug() << "[StressAnalysisFFT] discretization =" << session.discretization_name() << " void eta =" << fft_void_eta;
     qDebug() << "[StressAnalysisFFT::computeStiffnessMatrix]   grains =" << nGrains
              << " solid fraction =" << session.solid_fraction()

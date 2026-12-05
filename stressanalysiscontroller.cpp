@@ -138,6 +138,20 @@ void StressAnalysisController::setFftGpu(bool on)
     emit backendChanged();
 }
 
+QString StressAnalysisController::fftDiscretization() const
+{
+    return Parameters::fft_discretization;
+}
+
+void StressAnalysisController::setFftDiscretization(const QString& d)
+{
+    if (Parameters::fft_discretization == d) return;
+    Parameters::instance()->setFftDiscretization(d);
+    m_solverBackend.clear();
+    m_cpuAlert.clear();
+    emit backendChanged();
+}
+
 // Looks the GPU up once (fftgpu::device() opens the OpenCL library the first time it is asked).
 QString StressAnalysisController::gpuDevice() const
 {

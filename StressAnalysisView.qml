@@ -129,6 +129,25 @@ Window {
                 }
             }
 
+            // FFT discretization: Auto = Willot for a cell with pores, Moulinec-Suquet for a dense one.
+            RowLayout {
+                visible: fftRadio.checked
+                spacing: 16
+                Label { text: qsTr("Scheme:"); color: "#CFCECE"; font.family: montserrat.name; font.pixelSize: 15 }
+                ComboBox {
+                    id: discBox
+                    Layout.preferredWidth: 300
+                    enabled: !ctrl.isRunning
+                    readonly property var keys: ["auto", "continuous", "rotated"]
+                    model: [qsTr("Auto (Willot for porous cells)"), qsTr("Continuous (Moulinec-Suquet)"), qsTr("Rotated (Willot)")]
+                    currentIndex: Math.max(0, keys.indexOf(ctrl.fftDiscretization))
+                    onActivated: ctrl.fftDiscretization = keys[currentIndex]
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Green operator discretization. Willot's rotated scheme converges on true pores (lattices, foams); "
+                                       + "the continuous one is the classic choice for dense polycrystals and composites.")
+                }
+            }
+
             // Where the FFT solve runs: green while / after it runs on the GPU; a red block whenever it goes to the
             // CPU - the box switched off, no GPU, or the GPU gave up during the run (with the reason).
             Label {
