@@ -4,6 +4,7 @@
 #include <cmath>
 #include <QDebug>
 #include <omp.h>
+#include <algorithm>
 #include <array>
 
 namespace {
@@ -88,6 +89,7 @@ void Polycrystall::Initialization(bool isWaveGeneration)
         m_layerDirection = Parameters::instance()->getLayerDirection();
     }
     Parent_Algorithm::Initialization(isWaveGeneration);
+    m_claims.reset(numCubes, std::max(numColors, static_cast<int>(color)));
 
     QString neighDesc;
     switch (m_neighborhood) {
@@ -123,53 +125,62 @@ void Polycrystall::stepNeighborhood(const std::array<std::array<int32_t, 3>, N>&
 
     const size_t current_size = grains.size();
     std::vector<Coordinate> newGrains;
-    newGrains.reserve(current_size * N);
     unsigned int local_counter = 0;
+
+    const int maxId = std::max(numColors, static_cast<int>(color));
+    if (!m_claims.fits(numCubes, maxId))
+        m_claims.reset(numCubes, maxId);
+
+    const int32_t n = numCubes;
+    const bool periodic = flags.isPeriodicStructure;
+    // Neighbour of a cell; false when it lies outside a non-periodic lattice
+    auto neighbour = [n, periodic](const Coordinate& cell, const std::array<int32_t, 3>& offset, Coordinate& out) {
+        out = { cell.x + offset[0], cell.y + offset[1], cell.z + offset[2] };
+        if (periodic)
+            out = { (out.x + n) % n, (out.y + n) % n, (out.z + n) % n };
+        return out.x >= 0 && out.x < n && out.y >= 0 && out.y < n && out.z >= 0 && out.z < n;
+    };
 
 #pragma omp parallel reduction(+:local_counter)
     {
         std::vector<Coordinate> privateGrains;
-        privateGrains.reserve(current_size * N / omp_get_max_threads());
 
-#pragma omp for schedule(guided) nowait
+        // Phase 1: every front cell claims its empty neighbours; the voxels are only read
+#pragma omp for schedule(static)
         for (size_t i = 0; i < current_size; i++)
         {
-            const Coordinate& temp = grains[i];
-            const int32_t x = temp.x, y = temp.y, z = temp.z;
-            const int32_t current_value = voxels[x][y][z];
-
-#pragma omp simd
-            for (const auto& offset : offsets)
+            const Coordinate cell = grains[i];
+            const int32_t grain = voxels[cell.x][cell.y][cell.z];
+            for (size_t o = 0; o < N; ++o)
             {
-                int32_t newX = x + offset[0];
-                int32_t newY = y + offset[1];
-                int32_t newZ = z + offset[2];
+                Coordinate to;
+                if (neighbour(cell, offsets[o], to) && voxels[to.x][to.y][to.z] == 0)
+                    m_claims.claim(to.x, to.y, to.z, m_claims.key(Parameters::seed, IterationNumber, cell.x, cell.y, cell.z,
+                                                                  static_cast<int32_t>(o), grain));
+            }
+        }   // implicit barrier: all claims are in
 
-                if (flags.isPeriodicStructure == 1)
+        // Phase 2: the winning grain takes the voxel. A claimed voxel is always filled in the
+        // same step and never claimed again, so the grid needs no clearing.
+#pragma omp for schedule(static) nowait
+        for (size_t i = 0; i < current_size; i++)
+        {
+            const Coordinate cell = grains[i];
+            const int32_t grain = voxels[cell.x][cell.y][cell.z];
+            for (size_t o = 0; o < N; ++o)
+            {
+                Coordinate to;
+                if (neighbour(cell, offsets[o], to) && voxels[to.x][to.y][to.z] == 0
+                    && m_claims.winner(to.x, to.y, to.z) == grain
+                    && __sync_bool_compare_and_swap(&voxels[to.x][to.y][to.z], 0, grain))
                 {
-                    newX = (newX + numCubes) % numCubes;
-                    newY = (newY + numCubes) % numCubes;
-                    newZ = (newZ + numCubes) % numCubes;
-                }
-
-                if (newX >= 0 && newX < numCubes &&
-                    newY >= 0 && newY < numCubes &&
-                    newZ >= 0 && newZ < numCubes)
-                {
-                    if (__sync_bool_compare_and_swap(&voxels[newX][newY][newZ], 0, current_value))
-                    {
-                        privateGrains.push_back({newX, newY, newZ});
-                        local_counter++;
-                    }
+                    privateGrains.push_back(to);
+                    local_counter++;
                 }
             }
         }
 #pragma omp critical
-        {
-            newGrains.insert(newGrains.end(),
-                             std::make_move_iterator(privateGrains.begin()),
-                             std::make_move_iterator(privateGrains.end()));
-        }
+        newGrains.insert(newGrains.end(), privateGrains.begin(), privateGrains.end());
     }
 
     filled_voxels += local_counter;
@@ -213,6 +224,12 @@ void Polycrystall::Next_Iteration()
         stepNeighborhood(MOORE_OFFSETS);
         break;
     }
+}
+
+void Polycrystall::CleanUp()
+{
+    m_claims.release();
+    Parent_Algorithm::CleanUp();
 }
 
 bool Polycrystall::getDone() const

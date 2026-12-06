@@ -52,10 +52,6 @@ Probability_Algorithm::Probability_Algorithm(short int numCubes, int numColors)
 
 Probability_Algorithm::~Probability_Algorithm()
 {
-    if (m_claimGrid) {
-        Delete3D(m_claimGrid);
-        m_claimGrid = nullptr;
-    }
 }
 
 void Probability_Algorithm::setNumCubes(short int size)
@@ -292,16 +288,7 @@ void Probability_Algorithm::Initialization(bool isWaveGeneration)
     m_frontOrdered = true;
     total_nucleated_so_far = static_cast<int>(seedPoints.size());
 
-    if (m_claimGrid) {
-        Delete3D(m_claimGrid);
-        m_claimGrid = nullptr;
-    }
-    m_claimGrid = Create3D<int32_t>(numCubes, numCubes, numCubes);
-#pragma omp parallel for collapse(3)
-    for (int i = 0; i < numCubes; ++i)
-        for (int j = 0; j < numCubes; ++j)
-            for (int k = 0; k < numCubes; ++k)
-                m_claimGrid[i][j][k] = 0;
+    m_claims.reset(numCubes, std::max(numColors, static_cast<int>(color)));
 
     const QString modeStr = Parameters::prob_matrix_mode.trimmed().toLower();
     if (modeStr == "surface flux" || modeStr == "surface" || modeStr == "surface_flux") {
@@ -434,14 +421,8 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
                 if (roll >= prob)
                     continue;
 
-                // Deterministic lowest grain ID atomic resolution:
-                int32_t cur = m_claimGrid[nx][ny][nz];
-                while (cur == 0 || grain_id < cur)
-                {
-                    if (__sync_bool_compare_and_swap(&m_claimGrid[nx][ny][nz], cur, grain_id))
-                        break;
-                    cur = m_claimGrid[nx][ny][nz];
-                }
+                m_claims.claim(nx, ny, nz, m_claims.key(Parameters::seed, IterationNumber, x, y, z,
+                                                        static_cast<int32_t>(off_idx), grain_id));
             }
         }
 
@@ -479,7 +460,7 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
 
                 if (voxels[nx][ny][nz] == 0)
                 {
-                    const int32_t winning_grain = m_claimGrid[nx][ny][nz];
+                    const int32_t winning_grain = m_claims.winner(nx, ny, nz);
                     if (winning_grain == 0)
                     {
                         has_empty_neighbor = true;
@@ -523,7 +504,7 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
                     ny >= 0 && ny < numCubes &&
                     nz >= 0 && nz < numCubes)
                 {
-                    m_claimGrid[nx][ny][nz] = 0;
+                    m_claims.clear(nx, ny, nz);
                 }
             }
         }
@@ -859,10 +840,7 @@ void Probability_Algorithm::CleanUp()
         writeHistoryToCSV(dir);
         writeProbabilitiesToCSV(dir);
     }
-    if (m_claimGrid) {
-        Delete3D(m_claimGrid);
-        m_claimGrid = nullptr;
-    }
+    m_claims.release();
     IterationNumber = 0;
     m_coolingPool = 0.0;
     m_history.clear();

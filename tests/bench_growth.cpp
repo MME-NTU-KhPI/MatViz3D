@@ -1,11 +1,13 @@
 // Benchmark and regression probe of the cellular automata. One CSV row per run:
 // the hash identifies the structure (equal hashes = the same voxels), id_bias is the mean
-// volume of the first quarter of the grain ids over that of the last quarter (1 = unbiased).
+// volume of the first quarter of the grain ids over that of the last quarter (1 = unbiased),
+// volume_cv is the coefficient of variation of the grain volumes.
 #include <QCoreApplication>
 #include <QCommandLineParser>
 #include <QDebug>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <vector>
@@ -48,7 +50,7 @@ int main(int argc, char* argv[])
     const QStringList axes = cli.value("axes").split(',');
     const size_t V = static_cast<size_t>(L) * L * L;
 
-    std::printf("algorithm,L,N,St,wave,seed,np,steps,init_s,growth_s,active_sum,hash,id_bias\n");
+    std::printf("algorithm,L,N,St,wave,seed,np,steps,init_s,growth_s,active_sum,hash,id_bias,volume_cv\n");
     for (int s = 0; s < cli.value("seeds").toInt(); ++s)
         for (int r = 0; r < cli.value("repeat").toInt(); ++r)
         {
@@ -88,14 +90,15 @@ int main(int argc, char* argv[])
             if (auto* p = dynamic_cast<Probability_Algorithm*>(algo.get()))
                 for (const auto& rec : p->getHistory()) active += rec.active_size;
             const int q = std::max(1, N / 4);
-            double first = 0.0, last = 0.0;
+            double first = 0.0, last = 0.0, sq = 0.0;
+            for (int i = 1; i <= N; ++i) sq += volume[i] * volume[i];
             for (int i = 1; i <= q; ++i) { first += volume[i]; last += volume[N + 1 - i]; }
 
-            std::printf("%s,%d,%d,%g,%d,%u,%d,%d,%.4f,%.4f,%llu,%016llx,%.4f%s\n", qPrintable(algorithm), L, N,
+            std::printf("%s,%d,%d,%g,%d,%u,%d,%d,%.4f,%.4f,%llu,%016llx,%.4f,%.4f%s\n", qPrintable(algorithm), L, N,
                         static_cast<double>(Parameters::stefan_number), wave, Parameters::seed, np, steps,
                         std::chrono::duration<double>(t1 - t0).count(), std::chrono::duration<double>(t2 - t1).count(),
                         static_cast<unsigned long long>(active), static_cast<unsigned long long>(hash),
-                        last > 0.0 ? first / last : 0.0, volume[0] > 0.0 ? ",EMPTY VOXELS" : "");
+                        last > 0.0 ? first / last : 0.0, std::sqrt(std::max(0.0, sq * N / (static_cast<double>(V) * V) - 1.0)), volume[0] > 0.0 ? ",EMPTY VOXELS" : "");
             std::fflush(stdout);
             delete[] voxels[0][0]; delete[] voxels[0]; delete[] voxels;
         }

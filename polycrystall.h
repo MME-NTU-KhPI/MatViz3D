@@ -2,6 +2,7 @@
 #define POLYCRYSTALL_H
 
 #include "parent_algorithm.h"
+#include "claimgrid.hpp"
 #include <QString>
 #include <array>
 
@@ -27,6 +28,7 @@ public:
 
     void Initialization(bool isWaveGeneration) override;
     void Next_Iteration() override;
+    void CleanUp() override;
     bool getDone() const override;
 
     void setNeighborhood(Neighborhood neighborhood);
@@ -37,6 +39,7 @@ public:
 
 private:
     Neighborhood m_neighborhood = Neighborhood::Moore;
+    ClaimGrid m_claims;
 
     template <size_t N>
     void stepNeighborhood(const std::array<std::array<int32_t, 3>, N>& offsets);

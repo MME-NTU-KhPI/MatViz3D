@@ -2,6 +2,7 @@
 #define PROBABILITY_ALGORITHM_H
 
 #include "parent_algorithm.h"
+#include "claimgrid.hpp"
 #include <chrono>
 #include <vector>
 #include <array>
@@ -60,7 +61,7 @@ private:
     void rotatePoint(double& x, double& y, double& z);
     static double toRadians(double degrees);
     double probability[3][3][3]{{{0.0}}};
-    int32_t*** m_claimGrid = nullptr;
+    ClaimGrid m_claims;
     double m_coolingPool = 0.0;
     bool m_frontOrdered = true;   // the order of `grains` does not depend on the threads
     std::vector<CrystallizationRecord> m_history;
