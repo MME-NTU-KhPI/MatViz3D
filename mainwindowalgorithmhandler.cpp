@@ -12,6 +12,7 @@
 #include <QMessageBox>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <omp.h>
 #include <cmath>
 
 MainWindowAlgorithmHandler::MainWindowAlgorithmHandler(QObject *parent) : QObject(parent) {}
@@ -98,6 +99,10 @@ void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     // The algorithm's own array becomes the grid, and updateScene() below lets the event
     // loop run while it is filled: nothing may free or replace the grid until it is done.
     Parameters::VoxelUse gridInUse;
+    // --np: the generators used the OpenMP default and ignored it. Parameters::num_threads is
+    // the number of physical cores when --np is absent.
+    if (Parameters::num_threads > 0)
+        omp_set_num_threads(Parameters::num_threads);
     Parameters::voxels = algorithm.Allocate_Memory();
 
     // Drop any phase table a previous run published. Only a multi-phase
