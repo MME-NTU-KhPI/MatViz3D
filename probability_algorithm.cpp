@@ -289,6 +289,7 @@ void Probability_Algorithm::Initialization(bool isWaveGeneration)
     m_history.clear();
     IterationNumber = 0;
     m_coolingPool = 0.0;
+    m_frontOrdered = true;
     total_nucleated_so_far = static_cast<int>(seedPoints.size());
 
     if (m_claimGrid) {
@@ -340,6 +341,15 @@ unsigned int Probability_Algorithm::computeThermodynamicCap(unsigned int counter
     const unsigned int cap = static_cast<unsigned int>(
         std::max(1.0, std::floor(m_coolingPool)));
     return cap;
+}
+
+void Probability_Algorithm::orderCells(std::vector<Coordinate>& cells) const
+{
+    std::sort(cells.begin(), cells.end(), [](const Coordinate& a, const Coordinate& b) {
+        if (a.x != b.x) return a.x < b.x;
+        if (a.y != b.y) return a.y < b.y;
+        return a.z < b.z;
+    });
 }
 
 void Probability_Algorithm::partialShuffle(size_t active_size)
@@ -521,35 +531,46 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
         threadCaptures[tid] = local_captures;
     }
 
-    std::vector<Coordinate> nextGrains;
-    nextGrains.reserve(frontier_size * 2);
-
     unsigned int total_captured = 0;
+    size_t next_size = 0;
     for (int t = 0; t < nthreads; ++t) {
-        nextGrains.insert(nextGrains.end(),
-                          std::make_move_iterator(threadNewGrains[t].begin()),
-                          std::make_move_iterator(threadNewGrains[t].end()));
-        nextGrains.insert(nextGrains.end(),
-                          std::make_move_iterator(threadActiveGrains[t].begin()),
-                          std::make_move_iterator(threadActiveGrains[t].end()));
         total_captured += threadCaptures[t];
+        next_size += threadNewGrains[t].size() + threadActiveGrains[t].size();
     }
 
-    // Retain passive (unprocessed) frontier cells when cap was applied
-    for (size_t i = active_size; i < frontier_size; ++i) {
-        nextGrains.push_back(grains[i]);
+    // No cell can occur twice: a voxel is captured once (CAS) and an active cell is kept once.
+    std::vector<Coordinate> nextGrains;
+    nextGrains.reserve(next_size);
+    for (int t = 0; t < nthreads; ++t) {
+        nextGrains.insert(nextGrains.end(), threadNewGrains[t].begin(), threadNewGrains[t].end());
+        nextGrains.insert(nextGrains.end(), threadActiveGrains[t].begin(), threadActiveGrains[t].end());
     }
 
-    std::sort(nextGrains.begin(), nextGrains.end(), [](const Coordinate& a, const Coordinate& b) {
-        if (a.x != b.x) return a.x < b.x;
-        if (a.y != b.y) return a.y < b.y;
-        return a.z < b.z;
-    });
-    nextGrains.erase(std::unique(nextGrains.begin(), nextGrains.end(), [](const Coordinate& a, const Coordinate& b) {
-        return a.x == b.x && a.y == b.y && a.z == b.z;
-    }), nextGrains.end());
+    if (active_size == frontier_size)
+    {
+        // The whole front was active. Its order has no effect on the growth (hashDice depends
+        // on the cell, not on its position), so it is restored only when a subset is drawn.
+        grains = std::move(nextGrains);
+        m_frontOrdered = false;
+        return total_captured;
+    }
 
-    grains = std::move(nextGrains);
+    // Only a subset was active: the passive cells stay where they are, the rest goes into the
+    // places of the active ones. The cost is that of the active cells, not of the whole front.
+    orderCells(nextGrains);
+    const size_t placed = std::min(active_size, nextGrains.size());
+    std::copy(nextGrains.begin(), nextGrains.begin() + placed, grains.begin());
+    if (nextGrains.size() > placed)
+    {
+        grains.insert(grains.end(), nextGrains.begin() + placed, nextGrains.end());
+    }
+    else
+    {
+        const size_t hole  = active_size - placed;
+        const size_t moved = std::min(hole, frontier_size - active_size);
+        std::copy(grains.end() - moved, grains.end(), grains.begin() + placed);
+        grains.resize(frontier_size - hole);
+    }
     return total_captured;
 }
 
@@ -641,7 +662,16 @@ void Probability_Algorithm::Next_Iteration()
         ? std::min(frontier_size, static_cast<size_t>(std::ceil(alpha * cap)))
         : frontier_size;
 
-    partialShuffle(active_size);
+    if (active_size < frontier_size)
+    {
+        // The subset is drawn by position, so the order must not depend on the threads
+        if (!m_frontOrdered)
+        {
+            orderCells(grains);
+            m_frontOrdered = true;
+        }
+        partialShuffle(active_size);
+    }
 
     const unsigned int captured = growFrontier(cap, active_size);
     filled_voxels += captured;

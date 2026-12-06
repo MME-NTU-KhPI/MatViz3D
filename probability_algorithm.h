@@ -62,8 +62,10 @@ private:
     double probability[3][3][3]{{{0.0}}};
     int32_t*** m_claimGrid = nullptr;
     double m_coolingPool = 0.0;
+    bool m_frontOrdered = true;   // the order of `grains` does not depend on the threads
     std::vector<CrystallizationRecord> m_history;
 
+    void orderCells(std::vector<Coordinate>& cells) const;
     void partialShuffle(size_t active_size);
     void recordIteration(unsigned int counter_max,
                          unsigned int cap,
