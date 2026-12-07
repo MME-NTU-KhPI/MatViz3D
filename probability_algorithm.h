@@ -8,6 +8,19 @@
 #include <array>
 #include <QString>
 
+/// Cost of one growth step by stage; the three phases of growFrontier() run in parallel, the rest is serial.
+struct GrowthStepCost
+{
+    size_t front     = 0;     // front cells at the start of the step
+    double sort_work = 0.0;   // sum of n log2(n) over the sorts of the step
+    double select_s  = 0.0;   // ordering of the whole front and drawing of the active subset
+    double claim_s   = 0.0;   // phase 1, with the allocation of the thread buffers
+    double apply_s   = 0.0;   // phase 2
+    double clear_s   = 0.0;   // phase 3
+    double merge_s   = 0.0;   // assembly of the next front without its sort
+    double sort_s    = 0.0;   // sort of the cells that replace the active ones
+};
+
 struct CrystallizationRecord
 {
     unsigned int iteration;            // iteration number
@@ -19,6 +32,7 @@ struct CrystallizationRecord
     size_t       active_size;          // frontier subset actually processed
     int          nucleated_this_iter;  // new nuclei added by wave nucleation
     int          total_nucleated;      // cumulative nuclei count
+    GrowthStepCost cost;               // work and time of the step by stage
 };
 
 /**
@@ -64,9 +78,10 @@ private:
     ClaimGrid m_claims;
     double m_coolingPool = 0.0;
     bool m_frontOrdered = true;   // the order of `grains` does not depend on the threads
+    GrowthStepCost m_cost;        // of the current step
     std::vector<CrystallizationRecord> m_history;
 
-    void orderCells(std::vector<Coordinate>& cells) const;
+    void orderCells(std::vector<Coordinate>& cells);
     void partialShuffle(size_t active_size);
     void recordIteration(unsigned int counter_max,
                          unsigned int cap,

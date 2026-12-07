@@ -24,6 +24,13 @@ const std::array<std::array<int32_t, 3>, 26> PROBABILITY_OFFSETS = {{
     {1, 1, -1},   {1, 1, 0},   {1, 1, 1}
 }};
 
+using Clock = std::chrono::steady_clock;
+
+static double secondsBetween(Clock::time_point from, Clock::time_point to)
+{
+    return std::chrono::duration<double>(to - from).count();
+}
+
 // Deterministic 64-bit integer hash mapped to [0.0, 1.0)
 // Guarantees exact reproducibility independent of thread count and thread scheduling.
 static inline double hashDice(uint32_t seed, uint32_t step, int32_t x, int32_t y, int32_t z, int32_t offset_idx)
@@ -330,8 +337,10 @@ unsigned int Probability_Algorithm::computeThermodynamicCap(unsigned int counter
     return cap;
 }
 
-void Probability_Algorithm::orderCells(std::vector<Coordinate>& cells) const
+void Probability_Algorithm::orderCells(std::vector<Coordinate>& cells)
 {
+    if (cells.size() > 1)
+        m_cost.sort_work += cells.size() * std::log2(static_cast<double>(cells.size()));
     std::sort(cells.begin(), cells.end(), [](const Coordinate& a, const Coordinate& b) {
         if (a.x != b.x) return a.x < b.x;
         if (a.y != b.y) return a.y < b.y;
@@ -363,6 +372,8 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
     active_size = std::min(active_size, frontier_size);
 
     const int nthreads = std::max(1, omp_get_max_threads());
+    const Clock::time_point start = Clock::now();
+    Clock::time_point claimed, applied, cleared;   // written by thread 0 after the barrier of each phase
 
     std::vector<std::vector<Coordinate>> threadNewGrains(nthreads);
     std::vector<std::vector<Coordinate>> threadActiveGrains(nthreads);
@@ -427,6 +438,7 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
         }
 
 #pragma omp barrier
+        if (tid == 0) claimed = Clock::now();
 
         // Phase 2: Apply winning claims and assemble next active frontier
 #pragma omp for schedule(static)
@@ -481,6 +493,7 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
         }
 
 #pragma omp barrier
+        if (tid == 0) applied = Clock::now();
 
         // Phase 3: Reset claim grid for next step
 #pragma omp for schedule(static)
@@ -510,7 +523,11 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
         }
 
         threadCaptures[tid] = local_captures;
+        if (tid == 0) cleared = Clock::now();
     }
+    m_cost.claim_s = secondsBetween(start, claimed);
+    m_cost.apply_s = secondsBetween(claimed, applied);
+    m_cost.clear_s = secondsBetween(applied, cleared);
 
     unsigned int total_captured = 0;
     size_t next_size = 0;
@@ -533,12 +550,15 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
         // on the cell, not on its position), so it is restored only when a subset is drawn.
         grains = std::move(nextGrains);
         m_frontOrdered = false;
+        m_cost.merge_s = secondsBetween(cleared, Clock::now());
         return total_captured;
     }
 
     // Only a subset was active: the passive cells stay where they are, the rest goes into the
     // places of the active ones. The cost is that of the active cells, not of the whole front.
+    const Clock::time_point sortStart = Clock::now();
     orderCells(nextGrains);
+    m_cost.sort_s = secondsBetween(sortStart, Clock::now());
     const size_t placed = std::min(active_size, nextGrains.size());
     std::copy(nextGrains.begin(), nextGrains.begin() + placed, grains.begin());
     if (nextGrains.size() > placed)
@@ -552,6 +572,7 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
         std::copy(grains.end() - moved, grains.end(), grains.begin() + placed);
         grains.resize(frontier_size - hole);
     }
+    m_cost.merge_s = secondsBetween(cleared, Clock::now()) - m_cost.sort_s;
     return total_captured;
 }
 
@@ -572,6 +593,7 @@ void Probability_Algorithm::recordIteration(unsigned int counter_max,
     rec.active_size         = active_size;
     rec.nucleated_this_iter = nucleated_this_iter;
     rec.total_nucleated     = total_nucleated;
+    rec.cost                = m_cost;
     m_history.push_back(rec);
 }
 
@@ -643,8 +665,11 @@ void Probability_Algorithm::Next_Iteration()
         ? std::min(frontier_size, static_cast<size_t>(std::ceil(alpha * cap)))
         : frontier_size;
 
+    m_cost = GrowthStepCost{};
+    m_cost.front = frontier_size;
     if (active_size < frontier_size)
     {
+        const Clock::time_point start = Clock::now();
         // The subset is drawn by position, so the order must not depend on the threads
         if (!m_frontOrdered)
         {
@@ -652,6 +677,7 @@ void Probability_Algorithm::Next_Iteration()
             m_frontOrdered = true;
         }
         partialShuffle(active_size);
+        m_cost.select_s = secondsBetween(start, Clock::now());
     }
 
     const unsigned int captured = growFrontier(cap, active_size);
