@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import theme 1.0
 
 // The "Neural" tab of the main window's Data panel: target elastic properties
 // and the printing material in, a cell made by the network out
@@ -42,11 +43,11 @@ Item {
     property string fontSans: "Inter"
     property string fontTitle: "Montserrat"
 
-    readonly property color textColor: "#d9d9d9"
-    readonly property color subText: "#969696"
-    readonly property color accent: "#22c3a6"
-    readonly property color warn: "#ffb74d"
-    readonly property color danger: "#ef6f62"
+    readonly property color textColor: Theme.c("#d9d9d9")
+    readonly property color subText: Theme.c("#969696")
+    readonly property color accent: Theme.c("#22c3a6")
+    readonly property color warn: Theme.c("#ffb74d")
+    readonly property color danger: Theme.c("#ef6f62")
 
     // The sliders' ends: what the open dataset spans for any material the E
     // slider can give; fixed ends when no dataset has been read.

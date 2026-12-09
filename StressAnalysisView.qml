@@ -2,17 +2,20 @@ import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Controls.Material 2.15
 import QtQuick.Layouts 1.15
+import theme 1.0
 
 Window {
     id: stressAnalysisView
-    width: 620
-    height: 760
-    minimumWidth: 520
-    minimumHeight: 600
-    color: "#282828"
+    width: Math.min(620, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth - 40 : 620)
+    height: Math.min(760, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight - 60 : 760)
+    // Below the content's own size the window scrolls (both directions)
+    // rather than refusing to shrink -- see ScrollPage.
+    minimumWidth: 360
+    minimumHeight: 300
+    color: Theme.c("#282828")
     title: qsTr("Stress Analysis")
 
-    Material.theme: Material.Dark
+    Material.theme: Theme.dark ? Material.Dark : Material.Light
     Material.accent: Material.Teal
 
     property var ctrl: stressAnalysisController
@@ -68,7 +71,7 @@ Window {
         return (m && m[i]) ? m[i][j] : 0;
     }
 
-    readonly property var seriesColors: ["#4fc3f7", "#81c784", "#ffb74d", "#ba68c8", "#f06292", "#a1887f"]
+    readonly property var seriesColors: [Theme.c("#4fc3f7"), Theme.c("#81c784"), Theme.c("#ffb74d"), "#ba68c8", "#f06292", "#a1887f"]
     readonly property var loadLabels: ["exx", "eyy", "ezz", "exy", "eyz", "exz"]
 
     FontLoader { id: inter;      source: "qrc:/fonts/Inter-VariableFont_opsz,wght.ttf" }
@@ -79,12 +82,12 @@ Window {
         applyPreset(1);
     }
 
-    Flickable {
+    ScrollPage {
         anchors.fill: parent
-        contentWidth: width
-        contentHeight: mainColumn.implicitHeight + 40
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
+        // 560 px is what the widest row (the three "Mode" radio buttons)
+        // needs (and the 6x6 matrix grid); narrower a horizontal scroll bar appears.
+        minContentWidth: 600
+        minContentHeight: mainColumn.implicitHeight + 40
 
     ColumnLayout {
         id: mainColumn
@@ -96,7 +99,7 @@ Window {
             // ── Analysis type ────────────────────────────────────────────
             RowLayout {
                 spacing: 16
-                Label { text: qsTr("Analysis type:"); color: "#CFCECE"; font.family: montserrat.name; font.pixelSize: 15 }
+                Label { text: qsTr("Analysis type:"); color: Theme.c("#CFCECE"); font.family: montserrat.name; font.pixelSize: 15 }
                 RadioButton { id: mechanicalRadio; text: qsTr("Mechanical"); checked: true; font.family: inter.name }
                 RadioButton {
                     id: thermalRadio
@@ -111,7 +114,7 @@ Window {
             // ── Solver ───────────────────────────────────────────────────
             RowLayout {
                 spacing: 16
-                Label { text: qsTr("Solver:"); color: "#CFCECE"; font.family: montserrat.name; font.pixelSize: 15 }
+                Label { text: qsTr("Solver:"); color: Theme.c("#CFCECE"); font.family: montserrat.name; font.pixelSize: 15 }
                 RadioButton { id: fftRadio;   text: qsTr("FFT");   checked: true; font.family: inter.name }
                 RadioButton { id: ansysRadio; text: qsTr("ANSYS"); font.family: inter.name }
             }
@@ -119,13 +122,13 @@ Window {
             // ── Mode ─────────────────────────────────────────────────────
             RowLayout {
                 spacing: 16
-                Label { text: qsTr("Mode:"); color: "#CFCECE"; font.family: montserrat.name; font.pixelSize: 15 }
+                Label { text: qsTr("Mode:"); color: Theme.c("#CFCECE"); font.family: montserrat.name; font.pixelSize: 15 }
                 RadioButton { id: singleShotRadio; text: qsTr("Single load case"); checked: true; font.family: inter.name }
                 RadioButton { id: matrixRadio;     text: qsTr("Stiffness matrix (S/C/P)"); font.family: inter.name }
                 RadioButton { id: datasetRadio;    text: qsTr("Build dataset");    font.family: inter.name }
             }
 
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#3a3a3a" }
+            Rectangle { Layout.fillWidth: true; height: 1; color: Theme.c("#3a3a3a") }
 
             // ── Single load case panel ──────────────────────────────────
             ColumnLayout {
@@ -136,14 +139,14 @@ Window {
 
                 RowLayout {
                     spacing: 10
-                    Label { text: qsTr("Preset:"); color: "#CFCECE"; font.family: inter.name }
-                    ComboBox {
+                    Label { text: qsTr("Preset:"); color: Theme.c("#CFCECE"); font.family: inter.name }
+                    CappedComboBox {
                         id: presetBox
                         Layout.preferredWidth: 180
                         model: presets.map(function(p) { return p.name })
                         onActivated: applyPreset(currentIndex)
                     }
-                    Label { text: qsTr("Strain amplitude:"); color: "#CFCECE"; font.family: inter.name }
+                    Label { text: qsTr("Strain amplitude:"); color: Theme.c("#CFCECE"); font.family: inter.name }
                     TextField {
                         id: strainAmpField
                         Layout.preferredWidth: 90
@@ -159,19 +162,19 @@ Window {
                     rowSpacing: 8
                     Layout.fillWidth: true
 
-                    Label { text: "exx"; color: "#9e9e9e"; font.family: inter.name }
+                    Label { text: "exx"; color: Theme.c("#9e9e9e"); font.family: inter.name }
                     TextField { id: exxField; text: "0.0001"; Layout.fillWidth: true; validator: DoubleValidator {} }
-                    Label { text: "exy"; color: "#9e9e9e"; font.family: inter.name }
+                    Label { text: "exy"; color: Theme.c("#9e9e9e"); font.family: inter.name }
                     TextField { id: exyField; text: "0"; Layout.fillWidth: true; validator: DoubleValidator {} }
 
-                    Label { text: "eyy"; color: "#9e9e9e"; font.family: inter.name }
+                    Label { text: "eyy"; color: Theme.c("#9e9e9e"); font.family: inter.name }
                     TextField { id: eyyField; text: "0"; Layout.fillWidth: true; validator: DoubleValidator {} }
-                    Label { text: "eyz"; color: "#9e9e9e"; font.family: inter.name }
+                    Label { text: "eyz"; color: Theme.c("#9e9e9e"); font.family: inter.name }
                     TextField { id: eyzField; text: "0"; Layout.fillWidth: true; validator: DoubleValidator {} }
 
-                    Label { text: "ezz"; color: "#9e9e9e"; font.family: inter.name }
+                    Label { text: "ezz"; color: Theme.c("#9e9e9e"); font.family: inter.name }
                     TextField { id: ezzField; text: "0"; Layout.fillWidth: true; validator: DoubleValidator {} }
-                    Label { text: "exz"; color: "#9e9e9e"; font.family: inter.name }
+                    Label { text: "exz"; color: Theme.c("#9e9e9e"); font.family: inter.name }
                     TextField { id: exzField; text: "0"; Layout.fillWidth: true; validator: DoubleValidator {} }
                 }
 
@@ -200,30 +203,30 @@ Window {
                     spacing: 4
                     Layout.topMargin: 6
 
-                    Label { text: qsTr("Result"); font.bold: true; color: "#CFCECE"; font.family: montserrat.name }
+                    Label { text: qsTr("Result"); font.bold: true; color: Theme.c("#CFCECE"); font.family: montserrat.name }
                     Label {
                         text: qsTr("sx=%1  sy=%2  sz=%3 Pa")
                               .arg(fmt(ctrl.resultStress[0])).arg(fmt(ctrl.resultStress[1])).arg(fmt(ctrl.resultStress[2]))
-                        color: "#CFCECE"; font.family: inter.name
+                        color: Theme.c("#CFCECE"); font.family: inter.name
                     }
                     Label {
                         text: qsTr("sxy=%1  syz=%2  sxz=%3 Pa")
                               .arg(fmt(ctrl.resultStress[3])).arg(fmt(ctrl.resultStress[4])).arg(fmt(ctrl.resultStress[5]))
-                        color: "#CFCECE"; font.family: inter.name
+                        color: Theme.c("#CFCECE"); font.family: inter.name
                     }
                     Label {
                         text: qsTr("von Mises: %1 Pa").arg(fmt(ctrl.resultVonMises))
-                        color: "#4fc3f7"; font.bold: true; font.family: inter.name
+                        color: Theme.c("#4fc3f7"); font.bold: true; font.family: inter.name
                     }
                     Label {
                         visible: ctrl.resultIterations > 0
                         text: qsTr("iterations: %1   equilibrium error: %2").arg(ctrl.resultIterations).arg(fmt(ctrl.resultError))
-                        color: "#969696"; font.pixelSize: 12; font.family: inter.name
+                        color: Theme.c("#969696"); font.pixelSize: 12; font.family: inter.name
                     }
                     Label {
                         visible: ctrl.hasResult
                         text: qsTr("Component/deformed-shape controls for the 3D view are in the main window.")
-                        color: "#7a7a7a"; font.pixelSize: 11; font.family: inter.name
+                        color: Theme.c("#7a7a7a"); font.pixelSize: 11; font.family: inter.name
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -262,7 +265,7 @@ Window {
                     }
                     Label {
                         text: qsTr("6 canonical unit-strain solves → C, S = C⁻¹, P[i][j] = -S[i][j]/S[j][j]")
-                        color: "#969696"; font.pixelSize: 12; font.family: inter.name
+                        color: Theme.c("#969696"); font.pixelSize: 12; font.family: inter.name
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -275,7 +278,7 @@ Window {
 
                     RowLayout {
                         spacing: 6
-                        Label { text: qsTr("Matrix:"); color: "#CFCECE"; font.family: inter.name }
+                        Label { text: qsTr("Matrix:"); color: Theme.c("#CFCECE"); font.family: inter.name }
                         TabBar {
                             id: matrixTab
                             TabButton { text: "C [Pa]" }
@@ -294,7 +297,7 @@ Window {
                             model: 36
                             delegate: Text {
                                 text: fmt(currentMatrixCell(Math.floor(index / 6), index % 6))
-                                color: (index % 6) === Math.floor(index / 6) ? "#4fc3f7" : "#CFCECE"
+                                color: (index % 6) === Math.floor(index / 6) ? Theme.c("#4fc3f7") : Theme.c("#CFCECE")
                                 font.family: "monospace"
                                 font.pixelSize: 11
                                 horizontalAlignment: Text.AlignRight
@@ -306,19 +309,19 @@ Window {
                     RowLayout {
                         spacing: 14
                         Layout.topMargin: 6
-                        Label { text: qsTr("Ex=%1").arg(fmt(ctrl.stiffnessModuli[0]));  color: "#4fc3f7"; font.pixelSize: 12; font.family: inter.name }
-                        Label { text: qsTr("Ey=%1").arg(fmt(ctrl.stiffnessModuli[1]));  color: "#4fc3f7"; font.pixelSize: 12; font.family: inter.name }
-                        Label { text: qsTr("Ez=%1").arg(fmt(ctrl.stiffnessModuli[2]));  color: "#4fc3f7"; font.pixelSize: 12; font.family: inter.name }
-                        Label { text: qsTr("Gxy=%1").arg(fmt(ctrl.stiffnessModuli[3])); color: "#4fc3f7"; font.pixelSize: 12; font.family: inter.name }
-                        Label { text: qsTr("Gyz=%1").arg(fmt(ctrl.stiffnessModuli[4])); color: "#4fc3f7"; font.pixelSize: 12; font.family: inter.name }
-                        Label { text: qsTr("Gxz=%1").arg(fmt(ctrl.stiffnessModuli[5])); color: "#4fc3f7"; font.pixelSize: 12; font.family: inter.name }
+                        Label { text: qsTr("Ex=%1").arg(fmt(ctrl.stiffnessModuli[0]));  color: Theme.c("#4fc3f7"); font.pixelSize: 12; font.family: inter.name }
+                        Label { text: qsTr("Ey=%1").arg(fmt(ctrl.stiffnessModuli[1]));  color: Theme.c("#4fc3f7"); font.pixelSize: 12; font.family: inter.name }
+                        Label { text: qsTr("Ez=%1").arg(fmt(ctrl.stiffnessModuli[2]));  color: Theme.c("#4fc3f7"); font.pixelSize: 12; font.family: inter.name }
+                        Label { text: qsTr("Gxy=%1").arg(fmt(ctrl.stiffnessModuli[3])); color: Theme.c("#4fc3f7"); font.pixelSize: 12; font.family: inter.name }
+                        Label { text: qsTr("Gyz=%1").arg(fmt(ctrl.stiffnessModuli[4])); color: Theme.c("#4fc3f7"); font.pixelSize: 12; font.family: inter.name }
+                        Label { text: qsTr("Gxz=%1").arg(fmt(ctrl.stiffnessModuli[5])); color: Theme.c("#4fc3f7"); font.pixelSize: 12; font.family: inter.name }
                     }
 
                     Label {
                         visible: ctrl.stiffnessIsFFT
                         text: qsTr("FFT: %1 total iterations across the 6 loads. Per-load iterations/error/stress are logged to the Console panel. Live convergence below.")
                               .arg(ctrl.stiffnessTotalIterations)
-                        color: "#7a7a7a"; font.pixelSize: 11; font.family: inter.name
+                        color: Theme.c("#7a7a7a"); font.pixelSize: 11; font.family: inter.name
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -338,7 +341,7 @@ Window {
                     rowSpacing: 8
                     Layout.fillWidth: true
 
-                    Label { text: qsTr("Samples (phase 2.0):"); color: "#CFCECE"; font.family: inter.name }
+                    Label { text: qsTr("Samples (phase 2.0):"); color: Theme.c("#CFCECE"); font.family: inter.name }
                     TextField {
                         Layout.preferredWidth: 120
                         text: ctrl.numSamples
@@ -346,7 +349,7 @@ Window {
                         onEditingFinished: ctrl.numSamples = parseInt(text)
                     }
 
-                    Label { text: qsTr("Calibration loads (phase 1.5):"); color: "#CFCECE"; font.family: inter.name }
+                    Label { text: qsTr("Calibration loads (phase 1.5):"); color: Theme.c("#CFCECE"); font.family: inter.name }
                     TextField {
                         Layout.preferredWidth: 120
                         text: ctrl.numCalib
@@ -354,7 +357,7 @@ Window {
                         onEditingFinished: ctrl.numCalib = parseInt(text)
                     }
 
-                    Label { text: qsTr("Strain amplitude:"); color: "#CFCECE"; font.family: inter.name }
+                    Label { text: qsTr("Strain amplitude:"); color: Theme.c("#CFCECE"); font.family: inter.name }
                     TextField {
                         Layout.preferredWidth: 120
                         text: ctrl.strainVal
@@ -378,7 +381,7 @@ Window {
                     }
                     Label {
                         text: qsTr("Progress is logged to the Console panel.")
-                        color: "#969696"; font.pixelSize: 12; font.family: inter.name
+                        color: Theme.c("#969696"); font.pixelSize: 12; font.family: inter.name
                     }
                 }
             }
@@ -386,7 +389,7 @@ Window {
             Label {
                 visible: ctrl.lastErrorMessage.length > 0
                 text: ctrl.lastErrorMessage
-                color: "#ef5350"
+                color: Theme.c("#ef5350")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 font.family: inter.name
@@ -407,7 +410,7 @@ Window {
                     spacing: 12
                     Label {
                         text: qsTr("FFT convergence (log scale)")
-                        font.bold: true; color: "#CFCECE"; font.family: montserrat.name
+                        font.bold: true; color: Theme.c("#CFCECE"); font.family: montserrat.name
                     }
                     Label {
                         visible: ctrl.convergenceLoadCount > 1
@@ -423,6 +426,9 @@ Window {
                 }
 
                 Canvas {
+                    // Repaint on a theme switch: the colours are read in onPaint.
+                    readonly property bool themeDark: Theme.dark
+                    onThemeDarkChanged: requestPaint()
                     id: convCanvas
                     Layout.fillWidth: true
                     Layout.preferredHeight: 220
@@ -435,7 +441,7 @@ Window {
                     onPaint: {
                         var ctx = getContext("2d");
                         ctx.reset();
-                        ctx.fillStyle = "#1e1e1e";
+                        ctx.fillStyle = Theme.c("#1e1e1e");
                         ctx.fillRect(0, 0, width, height);
 
                         var pts = ctrl.convergencePoints;
@@ -463,18 +469,18 @@ Window {
                         function xPix(it) { return margin.l + (maxIter > 0 ? it / maxIter : 0) * plotW; }
                         function yPix(lg)  { return margin.t + (1 - (lg - minLog) / (maxLog - minLog)) * plotH; }
 
-                        ctx.strokeStyle = "#555";
+                        ctx.strokeStyle = Theme.c("#555");
                         ctx.lineWidth = 1;
                         ctx.strokeRect(margin.l, margin.t, plotW, plotH);
 
                         // horizontal gridlines + log-scale y labels
-                        ctx.fillStyle = "#9e9e9e";
+                        ctx.fillStyle = Theme.c("#9e9e9e");
                         ctx.font = "10px sans-serif";
                         var ticks = 5, t;
                         for (t = 0; t <= ticks; ++t) {
                             var lgv = minLog + (maxLog - minLog) * t / ticks;
                             var yy = yPix(lgv);
-                            ctx.strokeStyle = "#333";
+                            ctx.strokeStyle = Theme.c("#333");
                             ctx.beginPath(); ctx.moveTo(margin.l, yy); ctx.lineTo(margin.l + plotW, yy); ctx.stroke();
                             ctx.fillText("1e" + lgv.toFixed(0), 2, yy + 3);
                         }
@@ -482,7 +488,7 @@ Window {
 
                         // tolerance line
                         if (ctrl.convergenceTol > 0) {
-                            ctx.strokeStyle = "#ef5350";
+                            ctx.strokeStyle = Theme.c("#ef5350");
                             ctx.setLineDash([4, 3]);
                             var ty = yPix(tolLog);
                             ctx.beginPath();

@@ -1,13 +1,14 @@
 import QtQuick 2.15
+import theme 1.0
 
 
 Window {
     id: aboutView
     width: 800
     height: 600
-    color: "#282828"
-    minimumHeight: 600
-    minimumWidth: 800
+    color: Theme.c("#282828")
+    minimumHeight: 360
+    minimumWidth: 480
     maximumHeight: 600
     maximumWidth: 800
     title: qsTr("About MatViz3D")
@@ -16,6 +17,14 @@ Window {
         id: montserrat
         source: "qrc:/fonts/Montserrat-VariableFont_wght.ttf"
     }
+
+    // Smaller than 800x600 the window scrolls (bars at the bottom and on the
+    // right) instead of cutting the content off -- see ScrollPage.
+    ScrollPage {
+        anchors.fill: parent
+        minContentWidth: 800
+        minContentHeight: 600
+        interactive: false
 
     Grid {
         id: grid_aboutView
@@ -29,7 +38,7 @@ Window {
         Text {
             id: overview_aboutView
             width: 650
-            color: "#ffffff"
+            color: Theme.c("#ffffff")
             textFormat: Text.RichText
             text: qsTr("<span style='color: #06B09E; font-size: 24px;'><b>MaterialViz3D</b></span> - this is a computer application for studying the structure of a material, which implements microstructure generation algorithms: Voronoi, Composite, Polycrystall, DLCA, and Probability. <br>A detailed overview of the material structure using visualization")
             font.pixelSize: 22
@@ -40,7 +49,7 @@ Window {
         Text {
             id: team_aboutView
             width: 650
-            color: "#ffffff"
+            color: Theme.c("#ffffff")
             textFormat: Text.RichText
             text: qsTr("<span style='color: #06B09E; font-size: 24px;'><b>Project team</b></span><br>Software developers: Oleh Semenenko, Valeriia Hritskova, <br>Oleksii Vodka, Nikita Mityasov<br>Testers: Anastasiia Korzh, Hanna Khominich<br>UX/UA designers: Kateryna Skrynnyk, Violetta Katsylo<br> 3D technology developer: Yulia Chepela<br>Mentors: Oleksii Vodka, Lyudmila Rozova")
             font.pixelSize: 22
@@ -62,7 +71,7 @@ Window {
                     id: linkText
                     text: qsTr("Link to Github, where the project is hosted: ")
                     font.pixelSize: 22
-                    color: "#ffffff"
+                    color: Theme.c("#ffffff")
                     font.family: montserrat.name
                 }
 
@@ -84,4 +93,5 @@ Window {
             }
         }
     }
+    }   // ScrollPage
 }

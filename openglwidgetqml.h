@@ -25,6 +25,9 @@ class OpenGLWidgetQML : public QQuickFramebufferObject {
 
     QML_ELEMENT
     Q_PROPERTY(bool showCornerAxes READ showCornerAxes WRITE setShowCornerAxes NOTIFY showCornerAxesChanged)
+    // Clear colour of the 3D view. Bound from QML to Theme.viewBackground, so the
+    // view follows the Dark/Light switch; --screenshot --background theme uses it too.
+    Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
 
 protected:
     static RenderOpenGL* m_render;
@@ -74,6 +77,8 @@ public:
      */
     std::vector<svgx::ShadedFace> vectorFaces(QSize pixelSize) const;
     Q_INVOKABLE void setShowCornerAxes(bool show);
+    void setBackgroundColor(const QColor& c);
+    QColor backgroundColor() const { return bgColor; }
     bool showCornerAxes() const;
     // header, public:
     Q_INVOKABLE void requestSvgExport(const QString& path);
@@ -373,6 +378,7 @@ signals:
     void tensorStateChanged();
     void axisLabelsChanged();
     void showCornerAxesChanged();
+    void backgroundColorChanged();
     void shadingChanged();
     void outlinesChanged();
 

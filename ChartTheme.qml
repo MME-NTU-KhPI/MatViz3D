@@ -1,9 +1,11 @@
 import QtQuick
+import theme 1.0
 
 QtObject {
     id: theme
 
-    property bool dark: true
+    // Follows the application-wide switch (Theme.qml).
+    readonly property bool dark: Theme.dark
 
     property color windowBackground: dark ? "#282828" : "#f2f2f2"
 

@@ -15,6 +15,7 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
 import QtQuick.Controls.Material 2.15
+import theme 1.0
 
 Item {
     id: panel
@@ -41,13 +42,13 @@ Item {
         target.setShowStreamlines(visible && streamSwitch.checked);
     }
 
-    Material.theme: Material.Dark
+    Material.theme: Theme.dark ? Material.Dark : Material.Light
     Material.accent: Material.Teal
 
     Rectangle {
         id: card
         anchors.fill: parent
-        color: "#80282828"
+        color: Theme.c("#80282828")
         radius: 13
         implicitHeight: content.implicitHeight + 30
 
@@ -75,7 +76,7 @@ Item {
                 }
 
                 Text {
-                    color: "#d9d9d9"
+                    color: Theme.c("#d9d9d9")
                     text: qsTr("Tensor glyphs")
                     font.pixelSize: 14
                     font.family: panel.titleFont
@@ -88,7 +89,7 @@ Item {
                 wrapMode: Text.WordWrap
                 visible: (glyphSwitch.checked || streamSwitch.checked) && panel.target && panel.target.tensorSourceMissing
                 text: qsTr("This solve has no data for the selected tensor.")
-                color: "#e0a04a"
+                color: Theme.c("#e0a04a")
                 font.pixelSize: 11
                 font.family: panel.bodyFont
             }
@@ -101,13 +102,13 @@ Item {
 
                 Text {
                     text: qsTr("Tensor:")
-                    color: "#c6c6c6"
+                    color: Theme.c("#c6c6c6")
                     font.pixelSize: 14
                     font.family: panel.bodyFont
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                ComboBox {
+                CappedComboBox {
                     id: sourceCombo
                     width: 150
                     model: [ qsTr("Stress"), qsTr("Strain") ]
@@ -130,7 +131,7 @@ Item {
 
                 Text {
                     text: qsTr("Deviatoric part only")
-                    color: "#c6c6c6"
+                    color: Theme.c("#c6c6c6")
                     font.pixelSize: 12
                     font.family: panel.bodyFont
                     anchors.verticalCenter: parent.verticalCenter
@@ -151,7 +152,7 @@ Item {
                           : qsTr("Density: every %1 voxels (%2 glyphs)")
                                 .arg(Math.round(strideSlider.value))
                                 .arg(panel.target ? panel.target.glyphCount : 0)
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -175,7 +176,7 @@ Item {
 
                 Text {
                     text: qsTr("Size: %1").arg(sizeSlider.value.toFixed(2))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -198,7 +199,7 @@ Item {
 
                 Text {
                     text: qsTr("Shape sharpness: %1").arg(gammaSlider.value.toFixed(1))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -221,13 +222,13 @@ Item {
 
                 Text {
                     text: qsTr("Colour:")
-                    color: "#c6c6c6"
+                    color: Theme.c("#c6c6c6")
                     font.pixelSize: 14
                     font.family: panel.bodyFont
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                ComboBox {
+                CappedComboBox {
                     id: colorCombo
                     width: 180
                     // Order must match GlyphColorMode in tensorglyphbuilder.h.
@@ -247,13 +248,13 @@ Item {
 
                 Text {
                     text: qsTr("Slice:")
-                    color: "#c6c6c6"
+                    color: Theme.c("#c6c6c6")
                     font.pixelSize: 14
                     font.family: panel.bodyFont
                     anchors.verticalCenter: parent.verticalCenter
                 }
 
-                ComboBox {
+                CappedComboBox {
                     id: sliceCombo
                     width: 110
                     model: [ qsTr("None"), qsTr("X"), qsTr("Y"), qsTr("Z") ]
@@ -269,7 +270,7 @@ Item {
 
                 Text {
                     text: qsTr("Slice index: %1").arg(Math.round(sliceSlider.value))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -292,7 +293,7 @@ Item {
             Rectangle {
                 width: parent.width
                 height: 1
-                color: "#3a3a3a"
+                color: Theme.c("#3a3a3a")
                 visible: glyphSwitch.checked || streamSwitch.checked
             }
 
@@ -311,7 +312,7 @@ Item {
                 }
 
                 Text {
-                    color: "#d9d9d9"
+                    color: Theme.c("#d9d9d9")
                     text: qsTr("Hyperstreamlines")
                     font.pixelSize: 14
                     font.family: panel.titleFont
@@ -330,7 +331,7 @@ Item {
                 width: parent.width
                 visible: streamSwitch.checked
                 text: qsTr("%1 lines").arg(panel.target ? panel.target.streamlineCount : 0)
-                color: "#9e9e9e"
+                color: Theme.c("#9e9e9e")
                 font.pixelSize: 11
                 font.family: panel.bodyFont
             }
@@ -342,7 +343,7 @@ Item {
 
                 Text {
                     text: qsTr("Seed spacing: %1 voxels").arg(Math.round(seedSlider.value))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -365,7 +366,7 @@ Item {
 
                 Text {
                     text: qsTr("Tube radius: %1").arg(tubeSlider.value.toFixed(2))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -390,7 +391,7 @@ Item {
                 // orientation the data does not contain.
                 Text {
                     text: qsTr("Stop below linearity: %1").arg(clSlider.value.toFixed(2))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -412,7 +413,7 @@ Item {
 
                 Text {
                     text: qsTr("Integration step: %1 voxels").arg(stepSlider.value.toFixed(2))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }
@@ -438,7 +439,7 @@ Item {
 
                 Text {
                     text: qsTr("Voxel opacity: %1").arg(opacitySlider.value.toFixed(2))
-                    color: "#9e9e9e"
+                    color: Theme.c("#9e9e9e")
                     font.pixelSize: 11
                     font.family: panel.bodyFont
                 }

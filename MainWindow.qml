@@ -5,14 +5,21 @@ import QtQuick.Layouts 1.15
 import parameters 1.0
 
 import OpenGLUnderQML 1.0
+import theme 1.0
 
 Window {
     id: mainWindow
-    width: 1280
-    height: 640
-    color: "#363636"
-    minimumHeight: 768
-    minimumWidth: 1024
+    width: Math.min(1280, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth - 40 : 1280)
+    height: Math.min(640, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight - 60 : 640)
+    color: Theme.c("#363636")
+    // Small on purpose: below the layout's own minimum (pageMinWidth x
+    // pageMinHeight, see the ScrollPage below) the window gets scroll bars
+    // instead of refusing to shrink, so it still fits a small laptop screen or
+    // a remote desktop shown in a browser tab.
+    minimumHeight: 420
+    minimumWidth: 640
+    readonly property int pageMinWidth: 1000
+    readonly property int pageMinHeight: 640
     title: qsTr("MatViz3D")
 
     // The Data panel shows the generator (algorithm + parameters), the dataset
@@ -22,7 +29,12 @@ Window {
     property int dataTab: 0
     readonly property bool datasetMode: dataTab > 0
 
-    Material.theme: Material.Dark
+    // The "Field view" card (and the tensor card under it) on the right.
+    // Dataset cells carry no per-voxel fields: no field panel while browsing them.
+    readonly property bool fieldPanelShown: !datasetMode
+        && (stressAnalysisController.hasResult || (hdf5ProjectController.isOpen && hdf5ProjectController.loadSteps.length > 0))
+
+    Material.theme: Theme.dark ? Material.Dark : Material.Light
     Material.accent: Material.Teal
 
     FontLoader {
@@ -122,6 +134,19 @@ Window {
         }
     }
 
+    // Everything below lives in one scrollable page: when the window is
+    // smaller than pageMinWidth x pageMinHeight, scroll bars appear at the
+    // bottom and on the right instead of the controls falling off the edge.
+    // Not interactive (no drag-to-scroll, no wheel): dragging and the wheel
+    // belong to the 3D view; the page scrolls by its scroll bars.
+    // (Content is intentionally not re-indented under it.)
+    ScrollPage {
+        id: pageScroll
+        anchors.fill: parent
+        interactive: false
+        minContentWidth: mainWindow.pageMinWidth
+        minContentHeight: mainWindow.pageMinHeight
+
     ColumnLayout {
             id: mainLayout
             anchors.fill: parent
@@ -131,7 +156,7 @@ Window {
             id: menuBar_rec
             Layout.fillWidth: true
             Layout.preferredHeight: 67
-            color: "#282828"
+            color: Theme.c("#282828")
 
             RowLayout {
                 id: mb_row
@@ -169,7 +194,7 @@ Window {
                         text: qsTr("File")
                         font.pixelSize: 24
                         font.family: montserrat.name
-                        color: "#CFCECE"
+                        color: Theme.c("#CFCECE")
                         horizontalAlignment: Text.AlignLeft
                         verticalAlignment: Text.AlignVCenter
                         anchors.centerIn: parent
@@ -190,7 +215,7 @@ Window {
                         padding: 0
                         contentItem: Item { }
 
-                        Menu {
+                        ScrollMenu {
                             id: fileMenu
                             title: qsTr("   ")
                             font.pixelSize: 14
@@ -318,7 +343,7 @@ Window {
                         text: qsTr("Window")
                         font.pixelSize: 24
                         font.family: montserrat.name
-                        color: "#CFCECE"
+                        color: Theme.c("#CFCECE")
                         horizontalAlignment: Text.AlignLeft
                         verticalAlignment: Text.AlignVCenter
                         anchors.centerIn: parent
@@ -339,7 +364,7 @@ Window {
                         padding: 0
                         contentItem: Item { }
 
-                        Menu {
+                        ScrollMenu {
                             id: windowMenu
                             title: qsTr("   ")
                             font.pixelSize: 16
@@ -427,7 +452,7 @@ Window {
                             text: buttonStatistics.text
                             font.pixelSize: 24
                             font.family: montserrat.name
-                            color: "#CFCECE"
+                            color: Theme.c("#CFCECE")
                             horizontalAlignment: Text.AlignLeft
                             verticalAlignment: Text.AlignVCenter
                             anchors {
@@ -482,7 +507,7 @@ Window {
                             text: buttonAbout.text
                             font.pixelSize: 24
                             font.family: montserrat.name
-                            color: "#CFCECE"
+                            color: Theme.c("#CFCECE")
                             horizontalAlignment: Text.AlignLeft
                             verticalAlignment: Text.AlignVCenter
                             anchors {
@@ -501,6 +526,46 @@ Window {
 
                 Item {
                     Layout.fillWidth: true
+                }
+
+                // Dark / Light theme switch (Theme.qml; remembered between runs).
+                Row {
+                    id: themeSwitchRow
+                    Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+                    Layout.rightMargin: 10
+                    spacing: 2
+
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "\u2600"            // ☀
+                        font.pixelSize: 18
+                        color: Theme.dark ? Theme.c("#7a7a7a") : "#e0a000"
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Theme.dark = false
+                        }
+                    }
+                    Switch {
+                        id: themeSwitch
+                        anchors.verticalCenter: parent.verticalCenter
+                        checked: Theme.dark
+                        onToggled: Theme.dark = checked
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: Theme.dark ? qsTr("Dark theme (click for light)") : qsTr("Light theme (click for dark)")
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "\u263E"            // ☾
+                        font.pixelSize: 18
+                        color: Theme.dark ? "#4db6ac" : Theme.c("#7a7a7a")
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Theme.dark = true
+                        }
+                    }
                 }
 
                 Text {
@@ -524,6 +589,7 @@ Window {
             OpenGLWidgetQML {
                 id: glWidget
                 anchors.fill: parent
+                backgroundColor: Theme.viewBackground
 
                 // Axis labels for the corner triad. Positions come from
                 // glWidget, which projects the triad's own MVP -- anchors
@@ -535,7 +601,7 @@ Window {
 
                     Text {
                         text: "X"
-                        color: "#FF4444"
+                        color: Theme.c("#FF4444")
                         font.pixelSize: 14
                         font.bold: true
                         x: glWidget.axisLabelX.x - width / 2
@@ -543,7 +609,7 @@ Window {
                     }
                     Text {
                         text: "Y"
-                        color: "#44FF44"
+                        color: Theme.c("#44FF44")
                         font.pixelSize: 14
                         font.bold: true
                         x: glWidget.axisLabelY.x - width / 2
@@ -551,7 +617,7 @@ Window {
                     }
                     Text {
                         text: "Z"
-                        color: "#4488FF"
+                        color: Theme.c("#4488FF")
                         font.pixelSize: 14
                         font.bold: true
                         x: glWidget.axisLabelZ.x - width / 2
@@ -597,7 +663,7 @@ Window {
 
                 Rectangle {
                     // Nearly opaque on the Dataset tab: the 3D axes would show through the list.
-                    color: mainWindow.datasetMode ? "#F2282828" : "#80282828"
+                    color: mainWindow.datasetMode ? Theme.c("#F2282828") : Theme.c("#80282828")
                     radius: 13
                     anchors.fill: parent
 
@@ -626,7 +692,7 @@ Window {
                                     readonly property bool active: index === mainWindow.dataTab
                                     Layout.rightMargin: tabRow.narrow ? 8 : 12
                                     text: modelData
-                                    color: active ? "#d9d9d9" : "#7a7a7a"
+                                    color: active ? Theme.c("#d9d9d9") : Theme.c("#7a7a7a")
                                     font.pixelSize: tabRow.narrow ? 13 : 14
                                     font.family: montserrat.name
                                     font.underline: active
@@ -673,14 +739,14 @@ Window {
                                 spacing: 10
 
                                 Text {
-                                    color: "#c6c6c6"
+                                    color: Theme.c("#c6c6c6")
                                     text: qsTr("Algorithm:")
                                     font.pixelSize: 20
                                     font.styleName: "Bold"
                                     font.family: inter.name
                                 }
 
-                                ComboBox {
+                                CappedComboBox {
                                     id: comboBox
                                     width: 224
                                     height: 28
@@ -691,9 +757,9 @@ Window {
                                     currentIndex: -1
                                     displayText: currentIndex === -1 ? "---" : currentText
                                     background: Rectangle {
-                                        color: "#282828"
+                                        color: Theme.c("#282828")
                                         radius: 11
-                                        border.color: "#969696"
+                                        border.color: Theme.c("#969696")
                                     }
                                     // The registry is the list: an algorithm
                                     // that self-registers shows up here with
@@ -738,7 +804,9 @@ Window {
                             Layout.rightMargin: 20
                             clip: true
                             contentWidth: availableWidth
-                            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+                            // Always visible while the list is longer than
+                            // the panel, so it is obvious there is more below.
+                            ScrollBar.vertical.policy: contentHeight > height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
                             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
 
                             DynamicParamBlock {
@@ -764,13 +832,13 @@ Window {
 
                                 Text {
                                     text: qsTr("Seed distribution:")
-                                    color: "#c6c6c6"
+                                    color: Theme.c("#c6c6c6")
                                     font.pixelSize: 18
                                     font.styleName: "Bold"
                                     font.family: inter.name
                                 }
 
-                                ComboBox {
+                                CappedComboBox {
                                     id: seedMethodCombo
                                     width: 224
                                     height: 28
@@ -781,7 +849,7 @@ Window {
                                     model: [qsTr("Random"), qsTr("Sobol")]
                                     currentIndex: Parameters.seed_method
                                     background: Rectangle {
-                                        color: "#282828"; radius: 11; border.color: "#969696"
+                                        color: Theme.c("#282828"); radius: 11; border.color: Theme.c("#969696")
                                     }
                                     onActivated: (index) => Parameters.setSeedMethod(index)
                                 }
@@ -790,7 +858,7 @@ Window {
                                     visible: Parameters.seed_method === Parameters.Sobol
                                     topPadding: 6
                                     text: qsTr("Dispersion σ:")
-                                    color: "#c6c6c6"
+                                    color: Theme.c("#c6c6c6")
                                     font.pixelSize: 18
                                     font.styleName: "Bold"
                                     font.family: inter.name
@@ -814,7 +882,7 @@ Window {
                                     valueFromText: (text, locale) => Math.round(parseFloat(text.replace(",", ".")) * 100)
                                     onValueModified: Parameters.setSeedSigma(value / 100)
                                     background: Rectangle {
-                                        color: "#282828"; radius: 11; border.color: "#969696"
+                                        color: Theme.c("#282828"); radius: 11; border.color: Theme.c("#969696")
                                     }
 
                                     hoverEnabled: true
@@ -838,17 +906,15 @@ Window {
                                 background: Rectangle {
                                     id: buttonBackground2
                                     radius: 12
-                                    color: "#282828"
-                                    border.color: "#969696"
+                                    color: startHover.containsMouse ? Theme.c("#3a3a3a") : Theme.c("#282828")
+                                    border.color: Theme.c("#969696")
                                     border.width: 1
 
                                     MouseArea {
+                                        id: startHover
                                         anchors.fill: parent
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
-                                        onEntered: buttonBackground2.color = "#3a3a3a"
-                                        onExited: buttonBackground2.color = "#282828"
-
                                     }
                                 }
                                 contentItem: Text {
@@ -856,7 +922,7 @@ Window {
                                     font.pixelSize: 20
                                     font.family: inter.name
                                     font.bold: true
-                                    color: "#CFCECE"
+                                    color: Theme.c("#CFCECE")
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
@@ -924,7 +990,7 @@ Window {
                 visible: (mainWindow.dataTab === 1 || mainWindow.dataTab === 2) && _itemData.visible
 
                 Rectangle {
-                    color: "#F2282828"
+                    color: Theme.c("#F2282828")
                     radius: 13
                     anchors.fill: parent
 
@@ -944,10 +1010,13 @@ Window {
                 id: _itemToolBar
                 anchors.top: parent.top
                 anchors.horizontalCenter: parent.horizontalCenter
-                // Centred in the free strip between the Data panel and, on the Dataset
-                // tab, the cell panel on the right; never closer than 12 px to the left one.
+                // Centred in the free strip between the Data panel and whatever is on
+                // the right (the cell panel on the Dataset tab, the field-view column
+                // after a stress run); never closer than 12 px to the left one.
                 readonly property real freeLeft: _itemData.visible ? _itemData.x + _itemData.width + 12 : 0
-                readonly property real freeRight: _itemCellDetails.visible ? _itemCellDetails.x - 12 : parent.width
+                readonly property real freeRight: _itemCellDetails.visible ? _itemCellDetails.x - 12
+                                                : _rightPanelScroll.visible ? _rightPanelScroll.x - 12
+                                                : parent.width
                 anchors.horizontalCenterOffset: Math.max(freeLeft + width / 2, (freeLeft + freeRight) / 2) - parent.width / 2
                 anchors.margins: 20
                 // As wide as its icons really are (they overflowed a fixed 450 px).
@@ -1058,6 +1127,9 @@ Window {
                                 height: 26
 
                                 Canvas {
+                                    // Repaint on a theme switch: the colours are read in onPaint.
+                                    readonly property bool themeDark: Theme.dark
+                                    onThemeDarkChanged: requestPaint()
                                     id: dropdownChevron
                                     anchors.centerIn: parent
                                     width: 8
@@ -1069,7 +1141,7 @@ Window {
                                         ctx.moveTo(1, 1);
                                         ctx.lineTo(4, 4);
                                         ctx.lineTo(7, 1);
-                                        ctx.strokeStyle = (screenshotDropdownArea.containsMouse || screenshotPopup.visible) ? "#00897b" : "#CFCECE";
+                                        ctx.strokeStyle = (screenshotDropdownArea.containsMouse || screenshotPopup.visible) ? "#00897b" : Theme.c("#CFCECE");
                                         ctx.lineWidth = 1.5;
                                         ctx.lineCap = "round";
                                         ctx.lineJoin = "round";
@@ -1103,9 +1175,9 @@ Window {
                             onVisibleChanged: dropdownChevron.requestPaint()
 
                             background: Rectangle {
-                                color: "#E6282828"
+                                color: Theme.c("#E6282828")
                                 radius: 8
-                                border.color: "#5A5A5A"
+                                border.color: Theme.c("#5A5A5A")
                                 border.width: 1
                             }
 
@@ -1128,8 +1200,8 @@ Window {
                                         x: autoCropCheck.leftPadding
                                         anchors.verticalCenter: parent.verticalCenter
                                         radius: 3
-                                        color: autoCropCheck.checked ? "#00897b" : (autoCropCheck.hovered ? "#383838" : "#2A2A2A")
-                                        border.color: autoCropCheck.checked ? "#00897b" : (autoCropCheck.hovered ? "#808080" : "#555555")
+                                        color: autoCropCheck.checked ? "#00897b" : (autoCropCheck.hovered ? Theme.c("#383838") : Theme.c("#2A2A2A"))
+                                        border.color: autoCropCheck.checked ? "#00897b" : (autoCropCheck.hovered ? Theme.c("#808080") : Theme.c("#555555"))
                                         border.width: 1.5
 
                                         Text {
@@ -1145,7 +1217,7 @@ Window {
                                     contentItem: Text {
                                         text: autoCropCheck.text
                                         font: autoCropCheck.font
-                                        color: autoCropCheck.hovered ? "#ffffff" : "#d0d0d0"
+                                        color: autoCropCheck.hovered ? Theme.c("#ffffff") : Theme.c("#d0d0d0")
                                         verticalAlignment: Text.AlignVCenter
                                         leftPadding: autoCropCheck.indicator.width + autoCropCheck.spacing
                                     }
@@ -1188,7 +1260,7 @@ Window {
                                             text: optionGroup.modelData.title
                                             font.family: montserrat.name
                                             font.pixelSize: 11
-                                            color: "#d0d0d0"
+                                            color: Theme.c("#d0d0d0")
                                         }
 
                                         Row {
@@ -1205,8 +1277,8 @@ Window {
                                                            / optionGroup.modelData.items.length
                                                     height: 22
                                                     radius: 4
-                                                    color: selected ? "#00897b" : (segmentArea.containsMouse ? "#383838" : "#2A2A2A")
-                                                    border.color: selected ? "#00897b" : "#555555"
+                                                    color: selected ? "#00897b" : (segmentArea.containsMouse ? Theme.c("#383838") : Theme.c("#2A2A2A"))
+                                                    border.color: selected ? "#00897b" : Theme.c("#555555")
                                                     border.width: 1
 
                                                     Text {
@@ -1214,7 +1286,7 @@ Window {
                                                         text: segment.modelData
                                                         font.family: montserrat.name
                                                         font.pixelSize: 10
-                                                        color: segment.selected || segmentArea.containsMouse ? "#ffffff" : "#d0d0d0"
+                                                        color: segment.selected ? "#ffffff" : (segmentArea.containsMouse ? Theme.c("#ffffff") : Theme.c("#d0d0d0"))
                                                     }
 
                                                     MouseArea {
@@ -1247,7 +1319,7 @@ Window {
                                               : qsTr("Width: as the view")
                                         font.family: montserrat.name
                                         font.pixelSize: 11
-                                        color: "#d0d0d0"
+                                        color: Theme.c("#d0d0d0")
                                     }
 
                                     Row {
@@ -1265,8 +1337,8 @@ Window {
                                                 width: 46
                                                 height: 22
                                                 radius: 4
-                                                color: selected ? "#00897b" : (widthSegmentArea.containsMouse ? "#383838" : "#2A2A2A")
-                                                border.color: selected ? "#00897b" : "#555555"
+                                                color: selected ? "#00897b" : (widthSegmentArea.containsMouse ? Theme.c("#383838") : Theme.c("#2A2A2A"))
+                                                border.color: selected ? "#00897b" : Theme.c("#555555")
                                                 border.width: 1
 
                                                 Text {
@@ -1274,7 +1346,7 @@ Window {
                                                     text: widthSegment.modelData.label
                                                     font.family: montserrat.name
                                                     font.pixelSize: 10
-                                                    color: widthSegment.selected || widthSegmentArea.containsMouse ? "#ffffff" : "#d0d0d0"
+                                                    color: widthSegment.selected ? "#ffffff" : (widthSegmentArea.containsMouse ? Theme.c("#ffffff") : Theme.c("#d0d0d0"))
                                                 }
 
                                                 MouseArea {
@@ -1298,16 +1370,16 @@ Window {
                                             horizontalAlignment: TextInput.AlignHCenter
                                             font.family: montserrat.name
                                             font.pixelSize: 10
-                                            color: "#ffffff"
+                                            color: Theme.c("#ffffff")
                                             placeholderText: qsTr("cm")
-                                            placeholderTextColor: "#808080"
+                                            placeholderTextColor: Theme.c("#808080")
                                             validator: DoubleValidator { bottom: 0; top: 100; decimals: 1; notation: DoubleValidator.StandardNotation }
                                             text: (exportController.widthCm > 0 && exportController.widthCm !== 8.5
                                                    && exportController.widthCm !== 17) ? String(exportController.widthCm) : ""
                                             background: Rectangle {
                                                 radius: 4
-                                                color: "#2A2A2A"
-                                                border.color: widthField.activeFocus ? "#00897b" : "#555555"
+                                                color: Theme.c("#2A2A2A")
+                                                border.color: widthField.activeFocus ? "#00897b" : Theme.c("#555555")
                                                 border.width: 1
                                             }
                                             ToolTip.visible: hovered
@@ -1391,7 +1463,7 @@ Window {
                             }
                         }
 
-                        Menu {
+                        ScrollMenu {
                             id: cubeMenu
                             width: 70
 
@@ -1491,7 +1563,7 @@ Window {
                     Rectangle {
                         Layout.preferredWidth: 1
                         Layout.preferredHeight: 26
-                        color: "#5A5A5A"
+                        color: Theme.c("#5A5A5A")
                     }
 
                     RowLayout {
@@ -1547,7 +1619,7 @@ Window {
                                 font.family: montserrat.name
                                 font.pixelSize: 13
                                 font.bold: true
-                                color: speedPopup.visible ? "#00897b" : "#CFCECE"
+                                color: speedPopup.visible ? "#00897b" : Theme.c("#CFCECE")
                             }
 
                             Popup {
@@ -1561,9 +1633,9 @@ Window {
                                 closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
 
                                 background: Rectangle {
-                                    color: "#80282828"
+                                    color: Theme.c("#80282828")
                                     radius: 13
-                                    border.color: "#5A5A5A"
+                                    border.color: Theme.c("#5A5A5A")
                                     border.width: 1
                                 }
 
@@ -1572,7 +1644,7 @@ Window {
 
                                     Text {
                                         text: qsTr("Animation speed")
-                                        color: "#d9d9d9"
+                                        color: Theme.c("#d9d9d9")
                                         font.pixelSize: 13
                                         font.family: montserrat.name
                                     }
@@ -1644,7 +1716,7 @@ Window {
                     Rectangle {
                         Layout.preferredWidth: 1
                         Layout.preferredHeight: 26
-                        color: "#5A5A5A"
+                        color: Theme.c("#5A5A5A")
                     }
 
                     Item {
@@ -1687,9 +1759,9 @@ Window {
                             closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
 
                             background: Rectangle {
-                                color: "#80282828"
+                                color: Theme.c("#80282828")
                                 radius: 13
-                                border.color: "#5A5A5A"
+                                border.color: Theme.c("#5A5A5A")
                                 border.width: 1
                             }
 
@@ -1698,7 +1770,7 @@ Window {
 
                                 Text {
                                     text: qsTr("Exploded view")
-                                    color: "#d9d9d9"
+                                    color: Theme.c("#d9d9d9")
                                     font.pixelSize: 13
                                     font.family: montserrat.name
                                 }
@@ -1756,9 +1828,9 @@ Window {
                             closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
 
                             background: Rectangle {
-                                color: "#E6282828"
+                                color: Theme.c("#E6282828")
                                 radius: 13
-                                border.color: "#5A5A5A"
+                                border.color: Theme.c("#5A5A5A")
                                 border.width: 1
                             }
 
@@ -1767,7 +1839,7 @@ Window {
 
                                 Text {
                                     text: qsTr("Shading")
-                                    color: "#d9d9d9"
+                                    color: Theme.c("#d9d9d9")
                                     font.pixelSize: 13
                                     font.family: montserrat.name
                                 }
@@ -1787,8 +1859,8 @@ Window {
                                             width: 95
                                             height: 22
                                             radius: 4
-                                            color: selected ? "#00897b" : (shadingSegmentArea.containsMouse ? "#383838" : "#2A2A2A")
-                                            border.color: selected ? "#00897b" : "#555555"
+                                            color: selected ? "#00897b" : (shadingSegmentArea.containsMouse ? Theme.c("#383838") : Theme.c("#2A2A2A"))
+                                            border.color: selected ? "#00897b" : Theme.c("#555555")
                                             border.width: 1
 
                                             Text {
@@ -1796,7 +1868,7 @@ Window {
                                                 text: shadingSegment.modelData.label
                                                 font.family: montserrat.name
                                                 font.pixelSize: 10
-                                                color: shadingSegment.selected || shadingSegmentArea.containsMouse ? "#ffffff" : "#d0d0d0"
+                                                color: shadingSegment.selected ? "#ffffff" : (shadingSegmentArea.containsMouse ? Theme.c("#ffffff") : Theme.c("#d0d0d0"))
                                             }
 
                                             MouseArea {
@@ -1816,7 +1888,7 @@ Window {
                                 Text {
                                     topPadding: 4
                                     text: qsTr("Ambient occlusion: %1 %").arg(Math.round(aoSlider.value * 100))
-                                    color: glWidget.shadingModel === 1 ? "#d9d9d9" : "#707070"
+                                    color: glWidget.shadingModel === 1 ? Theme.c("#d9d9d9") : Theme.c("#707070")
                                     font.pixelSize: 11
                                     font.family: montserrat.name
                                 }
@@ -1832,7 +1904,7 @@ Window {
 
                                 Text {
                                     text: qsTr("Depth cueing: %1 %").arg(Math.round(depthCueSlider.value * 100))
-                                    color: glWidget.shadingModel === 1 ? "#d9d9d9" : "#707070"
+                                    color: glWidget.shadingModel === 1 ? Theme.c("#d9d9d9") : Theme.c("#707070")
                                     font.pixelSize: 11
                                     font.family: montserrat.name
                                 }
@@ -1849,7 +1921,7 @@ Window {
                                 Text {
                                     topPadding: 6
                                     text: qsTr("Outlines")
-                                    color: "#d9d9d9"
+                                    color: Theme.c("#d9d9d9")
                                     font.pixelSize: 13
                                     font.family: montserrat.name
                                 }
@@ -1870,8 +1942,8 @@ Window {
                                             width: 63
                                             height: 22
                                             radius: 4
-                                            color: selected ? "#00897b" : (outlineSegmentArea.containsMouse ? "#383838" : "#2A2A2A")
-                                            border.color: selected ? "#00897b" : "#555555"
+                                            color: selected ? "#00897b" : (outlineSegmentArea.containsMouse ? Theme.c("#383838") : Theme.c("#2A2A2A"))
+                                            border.color: selected ? "#00897b" : Theme.c("#555555")
                                             border.width: 1
 
                                             Text {
@@ -1879,7 +1951,7 @@ Window {
                                                 text: outlineSegment.modelData.label
                                                 font.family: montserrat.name
                                                 font.pixelSize: 10
-                                                color: outlineSegment.selected || outlineSegmentArea.containsMouse ? "#ffffff" : "#d0d0d0"
+                                                color: outlineSegment.selected ? "#ffffff" : (outlineSegmentArea.containsMouse ? Theme.c("#ffffff") : Theme.c("#d0d0d0"))
                                             }
 
                                             MouseArea {
@@ -1902,7 +1974,7 @@ Window {
 
                                 Text {
                                     text: qsTr("Line width: %1 px").arg(outlineWidthSlider.value.toFixed(2))
-                                    color: glWidget.outlines ? "#d9d9d9" : "#707070"
+                                    color: glWidget.outlines ? Theme.c("#d9d9d9") : Theme.c("#707070")
                                     font.pixelSize: 11
                                     font.family: montserrat.name
                                 }
@@ -1924,7 +1996,7 @@ Window {
                                         height: 22
                                         verticalAlignment: Text.AlignVCenter
                                         text: qsTr("Cell frame")
-                                        color: "#d9d9d9"
+                                        color: Theme.c("#d9d9d9")
                                         font.pixelSize: 13
                                         font.family: montserrat.name
                                     }
@@ -1940,8 +2012,8 @@ Window {
                                             width: 50
                                             height: 22
                                             radius: 4
-                                            color: selected ? "#00897b" : (frameSegmentArea.containsMouse ? "#383838" : "#2A2A2A")
-                                            border.color: selected ? "#00897b" : "#555555"
+                                            color: selected ? "#00897b" : (frameSegmentArea.containsMouse ? Theme.c("#383838") : Theme.c("#2A2A2A"))
+                                            border.color: selected ? "#00897b" : Theme.c("#555555")
                                             border.width: 1
 
                                             Text {
@@ -1949,7 +2021,7 @@ Window {
                                                 text: frameSegment.modelData.label
                                                 font.family: montserrat.name
                                                 font.pixelSize: 10
-                                                color: frameSegment.selected || frameSegmentArea.containsMouse ? "#ffffff" : "#d0d0d0"
+                                                color: frameSegment.selected ? "#ffffff" : (frameSegmentArea.containsMouse ? Theme.c("#ffffff") : Theme.c("#d0d0d0"))
                                             }
 
                                             MouseArea {
@@ -1981,7 +2053,7 @@ Window {
 
             Rectangle {
                 anchors.fill: parent
-                color: "#282828"
+                color: Theme.c("#282828")
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -2020,15 +2092,38 @@ Window {
         }
     }
 
-    Item {
-        id: _itemFieldView
+    // The field-view and tensor cards on the right, stacked in a column that
+    // scrolls once it is taller than the 3D view (small screens: the field
+    // components, legend, deformed-shape and tensor controls used to run off
+    // the bottom of the window). The column is only as tall as its cards, so
+    // the 3D view below it still gets every mouse event.
+    Flickable {
+        id: _rightPanelScroll
         x: parent.width - (_itemFieldView.width + 30)
         y: menuBar_rec.height + 20
+        width: _itemFieldView.width + 14          // the scroll bar sits in the right margin
+        height: Math.max(0, Math.min(contentHeight, workspaceArea.height - 40))
+        contentWidth: width
+        contentHeight: rightPanelColumn.implicitHeight
+        visible: mainWindow.fieldPanelShown
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        flickableDirection: Flickable.VerticalFlick
+        interactive: contentHeight > height + 1
+        ScrollBar.vertical: ScrollBar {
+            policy: _rightPanelScroll.contentHeight > _rightPanelScroll.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+
+    Column {
+        id: rightPanelColumn
+        width: _itemFieldView.width
+        spacing: 12
+
+    Item {
+        id: _itemFieldView
         width: mainWindow.width < 1250 ? 320 : 360
         height: fieldViewCol.implicitHeight + 30
-        // Dataset cells carry no per-voxel fields: no field panel while browsing them.
-        visible: !mainWindow.datasetMode
-                 && (stressAnalysisController.hasResult || (hdf5ProjectController.isOpen && hdf5ProjectController.loadSteps.length > 0))
+        visible: mainWindow.fieldPanelShown
 
         property bool legendVertical: false
         onLegendVerticalChanged: exportController.legendVertical = legendVertical
@@ -2051,7 +2146,7 @@ Window {
 
         Rectangle {
             id: fieldView_rec
-            color: "#80282828"
+            color: Theme.c("#80282828")
             radius: 13
             anchors.fill: parent
 
@@ -2062,7 +2157,7 @@ Window {
                 spacing: 12
 
                 Text {
-                    color: "#d9d9d9"
+                    color: Theme.c("#d9d9d9")
                     text: qsTr("Field view")
                     font.pixelSize: 14
                     font.family: montserrat.name
@@ -2073,12 +2168,12 @@ Window {
                     spacing: 10
                     Text {
                         text: qsTr("Component:")
-                        color: "#c6c6c6"
+                        color: Theme.c("#c6c6c6")
                         font.pixelSize: 14
                         font.family: inter.name
                         anchors.verticalCenter: parent.verticalCenter
                     }
-                    ComboBox {
+                    CappedComboBox {
                         id: fieldComboBox
                         width: 190
                         height: 28
@@ -2120,7 +2215,7 @@ Window {
                             Text {
                                 id: legendTitleText
                                 text: qsTr("Colormap Legend")
-                                color: "#d9d9d9"
+                                color: Theme.c("#d9d9d9")
                                 font.pixelSize: 13
                                 font.family: inter.name
                                 font.weight: Font.Medium
@@ -2138,15 +2233,15 @@ Window {
                                     width: paletteBtnText.implicitWidth + 12
                                     height: 20
                                     radius: 10
-                                    color: palMouse.containsMouse ? "#3a3a3a" : "#2a2a2a"
-                                    border.color: "#50ffffff"
+                                    color: palMouse.containsMouse ? Theme.c("#3a3a3a") : Theme.c("#2a2a2a")
+                                    border.color: Theme.c("#50ffffff")
                                     border.width: 1
 
                                     Text {
                                         id: paletteBtnText
                                         anchors.centerIn: parent
                                         text: qsTr("Palette...")
-                                        color: "#d0d0d0"
+                                        color: Theme.c("#d0d0d0")
                                         font.pixelSize: 10
                                         font.family: inter.name
                                     }
@@ -2165,15 +2260,15 @@ Window {
                                     width: legendToggleText.implicitWidth + 12
                                     height: 20
                                     radius: 10
-                                    color: toggleMouse.containsMouse ? "#3a3a3a" : "#2a2a2a"
-                                    border.color: "#50ffffff"
+                                    color: toggleMouse.containsMouse ? Theme.c("#3a3a3a") : Theme.c("#2a2a2a")
+                                    border.color: Theme.c("#50ffffff")
                                     border.width: 1
 
                                     Text {
                                         id: legendToggleText
                                         anchors.centerIn: parent
                                         text: _itemFieldView.legendVertical ? qsTr("Vertical") : qsTr("Horizontal")
-                                        color: "#d0d0d0"
+                                        color: Theme.c("#d0d0d0")
                                         font.pixelSize: 10
                                         font.family: inter.name
                                     }
@@ -2219,7 +2314,7 @@ Window {
                                             color: (legendContainer.paletteColors && legendContainer.paletteColors.length > level)
                                                    ? legendContainer.paletteColors[level]
                                                    : "transparent"
-                                            border.color: "#40ffffff"
+                                            border.color: Theme.c("#40ffffff")
                                             border.width: 0.5
                                             anchors.verticalCenter: parent.verticalCenter
 
@@ -2236,7 +2331,7 @@ Window {
                                         Text {
                                             width: 80
                                             text: _itemFieldView.fieldFmt(val)
-                                            color: (level === 8 || level === 0) ? "#ffffff" : "#c6c6c6"
+                                            color: (level === 8 || level === 0) ? Theme.c("#ffffff") : Theme.c("#c6c6c6")
                                             font.pixelSize: 11
                                             font.family: inter.name
                                             font.weight: (level === 8 || level === 0) ? Font.DemiBold : Font.Normal
@@ -2245,7 +2340,7 @@ Window {
 
                                         Text {
                                             text: level === 8 ? qsTr("(Max)") : (level === 0 ? qsTr("(Min)") : "")
-                                            color: "#7a7a7a"
+                                            color: Theme.c("#7a7a7a")
                                             font.pixelSize: 10
                                             font.family: inter.name
                                             anchors.verticalCenter: parent.verticalCenter
@@ -2271,7 +2366,7 @@ Window {
                                 height: 14
                                 radius: 3
                                 clip: true
-                                border.color: "#40ffffff"
+                                border.color: Theme.c("#40ffffff")
                                 border.width: 1
 
                                 Row {
@@ -2299,7 +2394,7 @@ Window {
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(0))
-                                    color: "#ffffff"
+                                    color: Theme.c("#ffffff")
                                     font.pixelSize: 10
                                     font.family: inter.name
                                     font.weight: Font.DemiBold
@@ -2310,7 +2405,7 @@ Window {
                                     x: Math.round((parent.width * 0.25) - (width / 2))
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(2))
-                                    color: "#9e9e9e"
+                                    color: Theme.c("#9e9e9e")
                                     font.pixelSize: 10
                                     font.family: inter.name
                                     visible: parent.width >= 310
@@ -2321,7 +2416,7 @@ Window {
                                     anchors.horizontalCenter: parent.horizontalCenter
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(4))
-                                    color: "#c6c6c6"
+                                    color: Theme.c("#c6c6c6")
                                     font.pixelSize: 10
                                     font.family: inter.name
                                 }
@@ -2331,7 +2426,7 @@ Window {
                                     x: Math.round((parent.width * 0.75) - (width / 2))
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(6))
-                                    color: "#9e9e9e"
+                                    color: Theme.c("#9e9e9e")
                                     font.pixelSize: 10
                                     font.family: inter.name
                                     visible: parent.width >= 310
@@ -2342,7 +2437,7 @@ Window {
                                     anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(8))
-                                    color: "#ffffff"
+                                    color: Theme.c("#ffffff")
                                     font.pixelSize: 10
                                     font.family: inter.name
                                     font.weight: Font.DemiBold
@@ -2352,13 +2447,13 @@ Window {
 
                         Text {
                             text: qsTr("Right-click legend to change colormap palette")
-                            color: "#7a7a7a"
+                            color: Theme.c("#7a7a7a")
                             font.pixelSize: 10
                             font.family: inter.name
                         }
                     }
 
-                    Menu {
+                    ScrollMenu {
                         id: colorMapMenu
                         title: qsTr("Colormap")
 
@@ -2420,7 +2515,7 @@ Window {
                     }
                     Text {
                         text: qsTr("Deformed shape")
-                        color: "#c6c6c6"
+                        color: Theme.c("#c6c6c6")
                         font.pixelSize: 14
                         font.family: inter.name
                         anchors.verticalCenter: parent.verticalCenter
@@ -2441,7 +2536,7 @@ Window {
                     }
                     Text {
                         text: _itemFieldView.fieldFmt(stressAnalysisController.deformedScale) + "x"
-                        color: "#9e9e9e"
+                        color: Theme.c("#9e9e9e")
                         font.pixelSize: 12
                         font.family: inter.name
                         anchors.verticalCenter: parent.verticalCenter
@@ -2461,7 +2556,7 @@ Window {
                     }
                     Text {
                         text: showFieldSwitch.checked ? qsTr("Showing field (click to show grains)") : qsTr("Showing grains (click to show field)")
-                        color: "#c6c6c6"
+                        color: Theme.c("#c6c6c6")
                         font.pixelSize: 12
                         font.family: inter.name
                         anchors.verticalCenter: parent.verticalCenter
@@ -2478,16 +2573,17 @@ Window {
     // panel on top of the cell panel there.
     TensorViewPanel {
         id: _itemTensorView
-        x: _itemFieldView.x
-        y: _itemFieldView.y + _itemFieldView.height + 12
         width: _itemFieldView.width
-        visible: _itemFieldView.visible && stressAnalysisController.hasResult
+        height: implicitHeight
+        visible: mainWindow.fieldPanelShown && stressAnalysisController.hasResult
 
         target: glWidget
         titleFont: montserrat.name
         bodyFont: inter.name
         gridSize: Parameters.size
     }
+    }   // rightPanelColumn
+    }   // _rightPanelScroll
 
     // ═══════════════════════════════════════════════════════════════════
     //  Bottom Load Step Timeline Scrubber (Suggestion C)
@@ -2503,9 +2599,9 @@ Window {
         }
         height: 46
         width: Math.min(parent.width - 80, timelineRow.implicitWidth + 36)
-        color: "#d9202020"
+        color: Theme.c("#d9202020")
         radius: 12
-        border.color: "#444444"
+        border.color: Theme.c("#444444")
         border.width: 1
 
         RowLayout {
@@ -2517,14 +2613,14 @@ Window {
 
             Text {
                 text: qsTr("Geom:")
-                color: "#c6c6c6"
+                color: Theme.c("#c6c6c6")
                 font.pixelSize: 12
                 font.bold: true
                 font.family: montserrat.name
                 visible: hdf5ProjectController.geomSets.length > 1
             }
 
-            ComboBox {
+            CappedComboBox {
                 id: timelineGeomCombo
                 Layout.preferredWidth: 65
                 Layout.preferredHeight: 28
@@ -2537,13 +2633,13 @@ Window {
             Rectangle {
                 width: 1
                 height: 22
-                color: "#555555"
+                color: Theme.c("#555555")
                 visible: hdf5ProjectController.geomSets.length > 1
             }
 
             Text {
                 text: qsTr("Load Step:")
-                color: "#c6c6c6"
+                color: Theme.c("#c6c6c6")
                 font.pixelSize: 12
                 font.bold: true
                 font.family: montserrat.name
@@ -2555,12 +2651,15 @@ Window {
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 28
                 radius: 6
-                color: tlPrevMouse.pressed ? "#161616" : (tlPrevMouse.containsMouse ? "#3a3a3a" : "#262626")
-                border.color: tlPrevMouse.containsMouse ? "#666666" : "#404040"
+                color: tlPrevMouse.pressed ? Theme.c("#161616") : (tlPrevMouse.containsMouse ? Theme.c("#3a3a3a") : Theme.c("#262626"))
+                border.color: tlPrevMouse.containsMouse ? Theme.c("#666666") : Theme.c("#404040")
                 border.width: 1
                 opacity: hdf5ProjectController.currentLoadStepIndex > 0 ? 1.0 : 0.35
 
                 Canvas {
+                    // Repaint on a theme switch: the colours are read in onPaint.
+                    readonly property bool themeDark: Theme.dark
+                    onThemeDarkChanged: requestPaint()
                     anchors.centerIn: parent
                     width: 8; height: 12
                     onPaint: {
@@ -2570,7 +2669,7 @@ Window {
                         ctx.moveTo(6.5, 1);
                         ctx.lineTo(1.5, 6);
                         ctx.lineTo(6.5, 11);
-                        ctx.strokeStyle = "#e0e0e0";
+                        ctx.strokeStyle = Theme.c("#e0e0e0");
                         ctx.lineWidth = 2.0;
                         ctx.lineCap = "round";
                         ctx.lineJoin = "round";
@@ -2611,12 +2710,15 @@ Window {
                 Layout.preferredWidth: 28
                 Layout.preferredHeight: 28
                 radius: 6
-                color: tlNextMouse.pressed ? "#161616" : (tlNextMouse.containsMouse ? "#3a3a3a" : "#262626")
-                border.color: tlNextMouse.containsMouse ? "#666666" : "#404040"
+                color: tlNextMouse.pressed ? Theme.c("#161616") : (tlNextMouse.containsMouse ? Theme.c("#3a3a3a") : Theme.c("#262626"))
+                border.color: tlNextMouse.containsMouse ? Theme.c("#666666") : Theme.c("#404040")
                 border.width: 1
                 opacity: hdf5ProjectController.currentLoadStepIndex < hdf5ProjectController.loadSteps.length - 1 ? 1.0 : 0.35
 
                 Canvas {
+                    // Repaint on a theme switch: the colours are read in onPaint.
+                    readonly property bool themeDark: Theme.dark
+                    onThemeDarkChanged: requestPaint()
                     anchors.centerIn: parent
                     width: 8; height: 12
                     onPaint: {
@@ -2626,7 +2728,7 @@ Window {
                         ctx.moveTo(1.5, 1);
                         ctx.lineTo(6.5, 6);
                         ctx.lineTo(1.5, 11);
-                        ctx.strokeStyle = "#e0e0e0";
+                        ctx.strokeStyle = Theme.c("#e0e0e0");
                         ctx.lineWidth = 2.0;
                         ctx.lineCap = "round";
                         ctx.lineJoin = "round";
@@ -2651,7 +2753,7 @@ Window {
 
             Text {
                 text: hdf5ProjectController.currentLoadStepName + " (" + (hdf5ProjectController.currentLoadStepIndex + 1) + " / " + hdf5ProjectController.loadSteps.length + ")"
-                color: "#4fc3f7"
+                color: Theme.c("#4fc3f7")
                 font.pixelSize: 12
                 font.bold: true
                 font.family: "monospace"
@@ -2660,13 +2762,13 @@ Window {
             Rectangle {
                 width: 1
                 height: 22
-                color: "#555555"
+                color: Theme.c("#555555")
             }
 
             // Macro von Mises stress readout
             Text {
                 text: qsTr("σ_vm: ") + (hdf5ProjectController.macroVonMises > 0 ? (hdf5ProjectController.macroVonMises >= 1e5 || hdf5ProjectController.macroVonMises < 1e-3 ? hdf5ProjectController.macroVonMises.toExponential(2) : hdf5ProjectController.macroVonMises.toFixed(2)) + " Pa" : "0")
-                color: "#ffb74d"
+                color: Theme.c("#ffb74d")
                 font.pixelSize: 11
                 font.family: inter.name
             }
@@ -2677,8 +2779,8 @@ Window {
                 Layout.preferredHeight: 28
                 Layout.preferredWidth: tlStatsRow.implicitWidth + 20
                 radius: 6
-                color: tlStatsMouse.pressed ? "#18242c" : (tlStatsMouse.containsMouse ? "#273946" : "#1f2e38")
-                border.color: tlStatsMouse.containsMouse ? "#4fc3f7" : "#37474f"
+                color: tlStatsMouse.pressed ? Theme.c("#18242c") : (tlStatsMouse.containsMouse ? Theme.c("#273946") : Theme.c("#1f2e38"))
+                border.color: tlStatsMouse.containsMouse ? Theme.c("#4fc3f7") : Theme.c("#37474f")
                 border.width: 1
 
                 Row {
@@ -2687,12 +2789,15 @@ Window {
                     spacing: 6
 
                     Canvas {
+                        // Repaint on a theme switch: the colours are read in onPaint.
+                        readonly property bool themeDark: Theme.dark
+                        onThemeDarkChanged: requestPaint()
                         width: 13; height: 12
                         anchors.verticalCenter: parent.verticalCenter
                         onPaint: {
                             var ctx = getContext("2d");
                             ctx.reset();
-                            ctx.fillStyle = "#4fc3f7";
+                            ctx.fillStyle = Theme.c("#4fc3f7");
                             ctx.fillRect(0, 5, 3, 7);
                             ctx.fillRect(5, 0, 3, 12);
                             ctx.fillRect(10, 3, 3, 9);
@@ -2704,7 +2809,7 @@ Window {
                         font.family: inter.name
                         font.pixelSize: 12
                         font.bold: true
-                        color: tlStatsMouse.containsMouse ? "#ffffff" : "#cbe4f2"
+                        color: tlStatsMouse.containsMouse ? Theme.c("#ffffff") : Theme.c("#cbe4f2")
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
@@ -2734,11 +2839,14 @@ Window {
                 Layout.preferredWidth: 20
                 Layout.preferredHeight: 20
                 radius: 10
-                color: tlCloseMouse.pressed ? "#333333" : (tlCloseMouse.containsMouse ? "#2a2a2a" : "transparent")
-                border.color: tlCloseMouse.containsMouse ? "#555555" : "transparent"
+                color: tlCloseMouse.pressed ? Theme.c("#333333") : (tlCloseMouse.containsMouse ? Theme.c("#2a2a2a") : "transparent")
+                border.color: tlCloseMouse.containsMouse ? Theme.c("#555555") : "transparent"
                 border.width: 1
 
                 Canvas {
+                    // Repaint on a theme switch: the colours are read in onPaint.
+                    readonly property bool themeDark: Theme.dark
+                    onThemeDarkChanged: requestPaint()
                     anchors.centerIn: parent
                     width: 8; height: 8
                     onPaint: {
@@ -2747,7 +2855,7 @@ Window {
                         ctx.beginPath();
                         ctx.moveTo(1.5, 1.5); ctx.lineTo(6.5, 6.5);
                         ctx.moveTo(6.5, 1.5); ctx.lineTo(1.5, 6.5);
-                        ctx.strokeStyle = tlCloseMouse.containsMouse ? "#ffffff" : "#888888";
+                        ctx.strokeStyle = tlCloseMouse.containsMouse ? Theme.c("#ffffff") : Theme.c("#888888");
                         ctx.lineWidth = 1.6;
                         ctx.lineCap = "round";
                         ctx.stroke();
@@ -2770,4 +2878,5 @@ Window {
             }
         }
     }
+    }   // pageScroll
 }

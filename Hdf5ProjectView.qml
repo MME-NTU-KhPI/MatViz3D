@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import theme 1.0
 
 Window {
     id: hdf5ProjectView
@@ -10,10 +11,10 @@ Window {
     Material.theme: chartTheme.dark ? Material.Dark : Material.Light
     Material.accent: Material.Teal
 
-    width: 1220
-    height: 740
-    minimumWidth: 1040
-    minimumHeight: 600
+    width: Math.min(1220, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth - 40 : 1220)
+    height: Math.min(740, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight - 60 : 740)
+    minimumWidth: 480
+    minimumHeight: 360
     color: chartTheme.windowBackground
     title: qsTr("HDF5 Project View")
 
@@ -82,6 +83,14 @@ Window {
         onAccepted: ctrl.exportCSV(ctrl.toLocalFile(selectedFile))
     }
 
+    // Smaller than 1040x600 the window scrolls (bars at the bottom and on the
+    // right) instead of cutting the content off -- see ScrollPage.
+    ScrollPage {
+        anchors.fill: parent
+        minContentWidth: 1040
+        minContentHeight: 600
+        interactive: false
+
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -133,7 +142,7 @@ Window {
                     visible: ctrl.isOpen && ctrl.geomSets.length > 0
                 }
 
-                ComboBox {
+                CappedComboBox {
                     id: geomCombo
                     Layout.preferredWidth: 80
                     Layout.preferredHeight: 32
@@ -163,7 +172,7 @@ Window {
                         onClicked: ctrl.prevStep()
                     }
 
-                    ComboBox {
+                    CappedComboBox {
                         id: stepCombo
                         Layout.preferredWidth: 100
                         Layout.preferredHeight: 32
@@ -229,11 +238,11 @@ Window {
 
                 Switch {
                     id: themeSwitch
-                    checked: true
+                    checked: Theme.dark
                     text: checked ? qsTr("Dark") : qsTr("Light")
                     font.pixelSize: 12
                     font.family: montserrat.name
-                    onCheckedChanged: chartTheme.dark = checked
+                    onToggled: Theme.dark = checked
                 }
             }
         }
@@ -495,7 +504,7 @@ Window {
                         }
 
                         // Property Combo
-                        ComboBox {
+                        CappedComboBox {
                             id: propertyCombo
                             Layout.preferredWidth: 260
                             Layout.preferredHeight: 32
@@ -909,4 +918,5 @@ Window {
             }
         }
     }
+    }   // ScrollPage
 }

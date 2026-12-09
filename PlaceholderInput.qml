@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import theme 1.0
 
 Item {
     id: root
@@ -32,8 +33,8 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: "#282828"
-        border.color: textInput.activeFocus ? "#00897b" : "#969696"
+        color: Theme.c("#282828")
+        border.color: textInput.activeFocus ? "#00897b" : Theme.c("#969696")
         border.width: 1
         radius: 11
 
@@ -44,7 +45,7 @@ Item {
             verticalAlignment: Text.AlignVCenter
             text: root.placeholderText
             font: textInput.font
-            color: "#4a4a4a"
+            color: Theme.c("#4a4a4a")
             visible: textInput.text === "" && !textInput.activeFocus
         }
 
@@ -55,7 +56,7 @@ Item {
             leftPadding: 10
             rightPadding: 10
             verticalAlignment: Text.AlignVCenter
-            color: "#969696"
+            color: Theme.c("#969696")
             font.pixelSize: 12
             font.family: montserrat.name
             font.bold: true

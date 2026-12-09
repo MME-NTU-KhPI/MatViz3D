@@ -84,6 +84,9 @@ public:
     void updateVBO();
     void drawCornerAxes();
     void setShowCornerAxes(bool show) { m_showCornerAxes = show; }
+    // Theme background: the on-screen clear colour and what
+    // CaptureBackground::Theme captures with.
+    void setBackgroundColor(const QColor& c) { bgColor = c; m_clearColor = c; }
     bool showCornerAxes() const { return m_showCornerAxes; }
 
     void setDevicePixelRatio(float dpr);

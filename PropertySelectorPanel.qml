@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import theme 1.0
 
 // The "Selector" tab of the main window's Data panel: target elastic properties
 // and the printing material in, the closest accepted cells of the open dataset
@@ -27,10 +28,10 @@ Item {
     // Asks the main window to load the open cell's parameters into the generator.
     signal generatorRequested()
 
-    readonly property color textColor: "#d9d9d9"
-    readonly property color subText: "#969696"
-    readonly property color accent: "#22c3a6"
-    readonly property color warn: "#ffb74d"
+    readonly property color textColor: Theme.c("#d9d9d9")
+    readonly property color subText: Theme.c("#969696")
+    readonly property color accent: Theme.c("#22c3a6")
+    readonly property color warn: Theme.c("#ffb74d")
 
     // The sliders' ends: what the dataset spans for any material the E slider can
     // give, so moving the material never pushes a target off its slider.
@@ -445,7 +446,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 6
                     RowLabel { text: qsTr("family"); Layout.preferredWidth: 100 }
-                    ComboBox {
+                    CappedComboBox {
                         id: familyBox
                         Layout.fillWidth: true
                         Layout.preferredHeight: 32
@@ -506,7 +507,7 @@ Item {
                         onClicked: panel.ctrl.show(index)
                         background: Rectangle {
                             radius: 6
-                            color: resultDelegate.highlighted ? "#3322c3a6" : resultDelegate.hovered ? "#22ffffff" : "#33000000"
+                            color: resultDelegate.highlighted ? Theme.c("#3322c3a6") : resultDelegate.hovered ? Theme.c("#22ffffff") : Theme.c("#33000000")
                         }
 
                         contentItem: ColumnLayout {

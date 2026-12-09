@@ -103,6 +103,7 @@ void OpenGLWidgetQML::configureRenderer(RenderOpenGL* r) const
     r->setDistZoomFactor(distance, zoomFactor);
     r->setNumCubes(numCubes);
     r->setShowCornerAxes(m_showCornerAxes);
+    r->setBackgroundColor(bgColor);
     r->setShowGlyphs(showGlyphs);
     r->setShowStreamlines(showStreamlines);
     r->setVoxelOpacity(voxelOpacity);
@@ -668,6 +669,17 @@ void OpenGLWidgetQML::setShowCornerAxes(bool show)
         update();
         emit showCornerAxesChanged();
     }
+}
+
+void OpenGLWidgetQML::setBackgroundColor(const QColor& c)
+{
+    if (!c.isValid() || c == bgColor)
+        return;
+    bgColor = c;
+    if (m_render)
+        m_render->setBackgroundColor(c);
+    update();
+    emit backgroundColorChanged();
 }
 
 bool OpenGLWidgetQML::showCornerAxes() const

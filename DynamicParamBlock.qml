@@ -2,6 +2,7 @@ import QtQuick 2.15
 import QtQuick.Layouts 1.15
 import QtQuick.Controls 2.15
 import parameters 1.0
+import theme 1.0
 
 Column {
     id: root
@@ -42,7 +43,7 @@ Column {
                             // switch sits on the same line as its text.
                             visible: f.type !== 2
                             text: f.label + ":"
-                            color: "#c6c6c6"
+                            color: Theme.c("#c6c6c6")
                             font.pixelSize: 18
                             font.styleName: "Bold"
                             font.family: inter.name
@@ -77,7 +78,7 @@ Column {
                             // Enum
                             Component {
                                 id: enumDelegate
-                                ComboBox {
+                                CappedComboBox {
                                     width: 224
                                     height: 28
                                     model: f.enumOptions
@@ -86,7 +87,7 @@ Column {
                                     font.pointSize: 10
                                     font.family: montserrat.name
                                     background: Rectangle {
-                                        color: "#282828"; radius: 11; border.color: "#969696"
+                                        color: Theme.c("#282828"); radius: 11; border.color: Theme.c("#969696")
                                     }
                                     onActivated: {
                                         schemaController.applyValue(f.key, currentText, f.invokeMethod)
@@ -110,7 +111,7 @@ Column {
                                         width: 224 - boolSwitch.width - parent.spacing
                                         anchors.verticalCenter: parent.verticalCenter
                                         text: f.label + ":"
-                                        color: "#c6c6c6"
+                                        color: Theme.c("#c6c6c6")
                                         font.pixelSize: 18
                                         font.styleName: "Bold"
                                         font.family: inter.name
@@ -139,12 +140,12 @@ Column {
                                     onClicked: schemaController.triggerAction(f.action)
                                     background: Rectangle {
                                         radius: 11
-                                        color: actionButton.hovered ? "#3a3a3a" : "#282828"
-                                        border.color: "#969696"
+                                        color: actionButton.hovered ? Theme.c("#3a3a3a") : Theme.c("#282828")
+                                        border.color: Theme.c("#969696")
                                     }
                                     contentItem: Text {
                                         text: actionButton.text
-                                        color: "#CFCECE"
+                                        color: Theme.c("#CFCECE")
                                         font.pointSize: 10
                                         font.family: montserrat.name
                                         horizontalAlignment: Text.AlignHCenter

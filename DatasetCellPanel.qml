@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import theme 1.0
 
 // The right-hand panel of the main window's Dataset mode: the parameters of
 // the cell selected in the Dataset tab, by section; Prev / Next step through
@@ -14,13 +15,13 @@ Item {
     property string fontSans: "Inter"
     property string fontTitle: "Montserrat"
 
-    readonly property color textColor: "#d9d9d9"
-    readonly property color subText: "#969696"
-    readonly property color lineColor: "#4a4a4a"
-    readonly property color accent: "#22c3a6"
-    readonly property color faintText: "#6a6a6a"
-    readonly property color cellColor: "#333333"
-    readonly property color diagColor: "#3d4d4a"     // the diagonal, as in the material matrix window
+    readonly property color textColor: Theme.c("#d9d9d9")
+    readonly property color subText: Theme.c("#969696")
+    readonly property color lineColor: Theme.c("#4a4a4a")
+    readonly property color accent: Theme.c("#22c3a6")
+    readonly property color faintText: Theme.c("#6a6a6a")
+    readonly property color cellColor: Theme.c("#333333")
+    readonly property color diagColor: Theme.c("#3d4d4a")     // the diagonal, as in the material matrix window
 
     ColumnLayout {
                 anchors.fill: parent
@@ -60,7 +61,7 @@ Item {
                     visible: panel.ctrl.message.length > 0
                     text: panel.ctrl.message
                     wrapMode: Text.WordWrap
-                    color: "#ffb74d"
+                    color: Theme.c("#ffb74d")
                     font.family: panel.fontSans
                     font.pixelSize: 11
                 }

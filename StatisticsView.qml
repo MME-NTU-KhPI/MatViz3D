@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import theme 1.0
 
 Window {
     id: statisticsView
@@ -12,10 +13,10 @@ Window {
 
     // Wide enough for the whole control bar: at 900 the STATS button and the
     // theme switch fell off the right edge.
-    width: 1120
-    height: 640
-    minimumWidth: 1040
-    minimumHeight: 500
+    width: Math.min(1120, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth - 40 : 1120)
+    height: Math.min(640, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight - 60 : 640)
+    minimumWidth: 480
+    minimumHeight: 360
     color: chartTheme.windowBackground
     title: qsTr("Statistics")
 
@@ -87,6 +88,14 @@ Window {
         defaultSuffix: "csv"
         onAccepted: ctrl.exportCSV(ctrl.toLocalFile(selectedFile))
     }
+
+    // Smaller than 1100x500 the window scrolls (bars at the bottom and on the
+    // right) instead of cutting the content off -- see ScrollPage.
+    ScrollPage {
+        anchors.fill: parent
+        minContentWidth: 1100
+        minContentHeight: 500
+        interactive: false
 
     Rectangle {
         id: controlBar
@@ -187,11 +196,16 @@ Window {
                     implicitHeight: contentItem.implicitHeight
                     padding: 4
                     contentItem: ListView {
+                        id: propertyList
                         clip: true
-                        implicitHeight: Math.min(contentHeight, 350)
+                        // At most 70 % of the window, with a scroll bar that is
+                        // always shown when the list is longer than that.
+                        implicitHeight: Math.min(contentHeight, statisticsView.height * 0.7)
                         model: propertyBox.popup.visible ? propertyBox.delegateModel : null
                         currentIndex: propertyBox.highlightedIndex
-                        ScrollIndicator.vertical: ScrollIndicator { }
+                        ScrollBar.vertical: ScrollBar {
+                            policy: propertyList.contentHeight > propertyList.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                        }
                     }
                     background: Rectangle {
                         color: chartTheme.controlBackground
@@ -358,7 +372,7 @@ Window {
             Switch {
                 id: themeSwitch
                 Layout.alignment: Qt.AlignVCenter
-                checked: true
+                checked: Theme.dark
                 text: checked ? qsTr("Dark") : qsTr("Light")
                 font.pixelSize: 13
                 font.family: montserrat.name
@@ -366,7 +380,7 @@ Window {
                 // contentItem this used to carry did not report the label's
                 // width, so the text ran past the window edge.
                 Material.foreground: chartTheme.controlText
-                onCheckedChanged: chartTheme.dark = checked
+                onToggled: Theme.dark = checked
             }
         }
     }
@@ -682,4 +696,5 @@ Window {
             }
         }
     }
+    }   // ScrollPage
 }

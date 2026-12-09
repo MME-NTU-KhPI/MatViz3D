@@ -3,13 +3,17 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import theme 1.0
 
 Window {
     id: root
-    width: 1280
-    height: 720
-    minimumWidth: 1100
-    minimumHeight: 600
+    width: Math.min(1280, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth - 40 : 1280)
+    height: Math.min(720, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight - 60 : 720)
+    // The layout needs about 1100 x 600; a smaller window scrolls (bars at the
+    // bottom and on the right, see ScrollPage) instead of hiding the right-hand
+    // controls such as the Euler-section angle slider.
+    minimumWidth: 480
+    minimumHeight: 360
     visible: true
     color: chartTheme.appBackground
     title: qsTr("MatViz3D — Texture Editor")
@@ -68,6 +72,14 @@ Window {
         if (lv >= 2)  return "#22c3a6"
         return "#4a6b7a"
     }
+
+    ScrollPage {
+        anchors.fill: parent
+        minContentWidth: 1140
+        minContentHeight: 600
+        // Drag-to-scroll would fight the plots and sliders; scroll bars and
+        // the wheel are enough.
+        interactive: false
 
     ColumnLayout {
         anchors.fill: parent
@@ -160,14 +172,14 @@ Window {
                 Switch {
                     id: themeSwitch
                     Layout.alignment: Qt.AlignVCenter
-                    checked: true
+                    checked: Theme.dark
                     text: checked ? qsTr("Dark") : qsTr("Light")
                     font.pixelSize: 13
                     font.family: montserrat.name
                     // Style-laid-out indicator + label (a custom contentItem
                     // does not report the label width and gets clipped).
                     Material.foreground: root.colText
-                    onCheckedChanged: chartTheme.dark = checked
+                    onToggled: Theme.dark = checked
                 }
 
                 Button {
@@ -226,8 +238,23 @@ Window {
                         { name: "Scattered Cube", desc: "Cube-aligned, tilted by ≤ σ", icon: "qrc:/img/textureView/texture_scattered_cube.svg" }
                     ]
 
-                    ColumnLayout {
+                    Flickable {
+                        id: leftScroll
                         anchors.fill: parent
+                        contentWidth: width
+                        contentHeight: leftColumn.implicitHeight
+                        clip: true
+                        boundsBehavior: Flickable.StopAtBounds
+                        flickableDirection: Flickable.VerticalFlick
+                        interactive: contentHeight > height + 1
+                        ScrollBar.vertical: ScrollBar {
+                            policy: leftScroll.contentHeight > leftScroll.height + 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                        }
+
+                    ColumnLayout {
+                        id: leftColumn
+                        width: leftScroll.width
+                        height: Math.max(implicitHeight, leftScroll.height)
                         spacing: 0
 
                         Label {
@@ -369,6 +396,7 @@ Window {
                         Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: colBorder }
                         Item { Layout.fillHeight: true }
                     }
+                    }   // leftScroll
                 }
 
                 ColumnLayout {
@@ -846,4 +874,5 @@ Window {
                 }
         }
     }
+    }   // ScrollPage
 }

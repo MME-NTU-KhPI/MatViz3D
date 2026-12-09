@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Dialogs
 import QtQuick.Layouts
+import theme 1.0
 
 // The "Dataset" tab of the main window's Data panel: the rows of a dataset
 // folder written by tools/dataset/make_dataset.py (manifest.csv + cells/*.hdf5),
@@ -16,17 +17,17 @@ Item {
     property string fontSans: "Inter"
     property string fontTitle: "Montserrat"
 
-    readonly property color textColor: "#d9d9d9"
-    readonly property color subText: "#969696"
-    readonly property color fieldBg: "#282828"
-    readonly property color lineColor: "#4a4a4a"
-    readonly property color accent: "#22c3a6"
+    readonly property color textColor: Theme.c("#d9d9d9")
+    readonly property color subText: Theme.c("#969696")
+    readonly property color fieldBg: Theme.c("#282828")
+    readonly property color lineColor: Theme.c("#4a4a4a")
+    readonly property color accent: Theme.c("#22c3a6")
 
     function statusColor(s) {
-        if (s === "done") return "#81c784";
+        if (s === "done") return Theme.c("#81c784");
         if (s === "unprintable" || s === "failed" || s === "unresolved" || s === "out_of_band"
-            || s === "no_load_path") return "#e57373";
-        if (s === "deferred" || s === "pending" || s === "retry") return "#ffb74d";
+            || s === "no_load_path") return Theme.c("#e57373");
+        if (s === "deferred" || s === "pending" || s === "retry") return Theme.c("#ffb74d");
         return panel.subText;
     }
 
@@ -108,7 +109,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 6
-            ComboBox {
+            CappedComboBox {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 32
                 topInset: 0
@@ -118,7 +119,7 @@ Item {
                 currentIndex: Math.max(0, panel.ctrl.groups.indexOf(panel.ctrl.groupFilter))
                 onActivated: panel.ctrl.groupFilter = currentText
             }
-            ComboBox {
+            CappedComboBox {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 32
                 topInset: 0
@@ -150,7 +151,7 @@ Item {
         Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: "#33000000"
+                color: Theme.c("#33000000")
                 radius: 6
 
                 ListView {

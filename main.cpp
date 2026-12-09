@@ -7,6 +7,7 @@
 #include <QQmlApplicationEngine>
 #include <QtQuickControls2>
 #include <QIcon>
+#include <QSettings>
 #include "algorithmfactory.h"
 #include "openglwidgetqml.h"
 #include "dbmanager.h"
@@ -288,6 +289,23 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("ConsoleLogger", ConsoleLogger::instance());
 
     qmlRegisterSingletonInstance<Parameters>("parameters", 1, 0, "Parameters", Parameters::instance());
+
+    // Application-wide Dark/Light theme (Theme.qml). The choice is kept in
+    // QSettings, so the app opens in the theme it was closed in.
+    const int themeTypeId = qmlRegisterSingletonType(QUrl(QStringLiteral("qrc:/Theme.qml")), "theme", 1, 0, "Theme");
+    if (QObject* theme = engine.singletonInstance<QObject*>(themeTypeId)) {
+        QSettings settings(QStringLiteral("MatViz3D"), QStringLiteral("MatViz3D"));
+        bool dark = settings.value(QStringLiteral("appearance/dark"), true).toBool();
+        // MATVIZ_THEME=light|dark overrides the stored choice for one run.
+        const QString forced = qEnvironmentVariable("MATVIZ_THEME").toLower();
+        if (forced == QLatin1String("light")) dark = false;
+        else if (forced == QLatin1String("dark")) dark = true;
+        theme->setProperty("dark", dark);
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, theme, [theme]() {
+            QSettings s(QStringLiteral("MatViz3D"), QStringLiteral("MatViz3D"));
+            s.setValue(QStringLiteral("appearance/dark"), theme->property("dark").toBool());
+        });
+    }
 
     engine.rootContext()->setContextProperty("dbManager", &dbManager);
     engine.rootContext()->setContextProperty("materialModel", dbManager.getModel());

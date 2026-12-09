@@ -1,6 +1,10 @@
 <RCC>
     <qresource prefix="/">
         <file>main.qml</file>
+        <file>Theme.qml</file>
+        <file>CappedComboBox.qml</file>
+        <file>ScrollPage.qml</file>
+        <file>ScrollMenu.qml</file>
         <file>MainWindow.qml</file>
         <file>AboutView.qml</file>
         <file>StatisticsView.qml</file>

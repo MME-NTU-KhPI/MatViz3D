@@ -15,6 +15,7 @@ import QtQuick.Layouts
 import QtQuick.Controls.Material
 
 import OpenGLUnderQML 1.0
+import theme 1.0
 
 Rectangle {
     id: panel
@@ -25,7 +26,7 @@ Rectangle {
     // Palette, supplied by the host window so the light/dark switch is decided
     // in one place. Defaults reproduce the original dark styling, so the panel
     // still looks right if instantiated without them.
-    property bool  darkTheme:   true
+    property bool  darkTheme:   Theme.dark
     property color panelBg:     "#282828"
     property color viewportBg:  "#1e1e1e"
     property color borderColor: "#3a3a3a"
@@ -84,7 +85,7 @@ Rectangle {
                 font.family: interFont.name
                 font.pixelSize: 13
             }
-            ComboBox {
+            CappedComboBox {
                 id: sourceCombo
                 Layout.fillWidth: true
                 font.pixelSize: 13
@@ -227,7 +228,7 @@ Rectangle {
                 font.family: interFont.name
                 font.pixelSize: 13
             }
-            ComboBox {
+            CappedComboBox {
                 id: quantityCombo
                 Layout.fillWidth: true
                 font.pixelSize: 13
@@ -295,7 +296,7 @@ Rectangle {
                 font.family: interFont.name
                 font.pixelSize: 13
             }
-            ComboBox {
+            CappedComboBox {
                 id: twistCombo
                 Layout.fillWidth: true
                 font.pixelSize: 13
@@ -468,7 +469,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignVCenter
             }
             Item { Layout.fillWidth: true }
-            ComboBox {
+            CappedComboBox {
                 id: paletteCombo
                 Layout.preferredWidth: 120
                 font.pixelSize: 12

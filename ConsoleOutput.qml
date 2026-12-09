@@ -1,21 +1,25 @@
 import QtQuick 2.15
 import QtQuick.Controls 2.15
+import theme 1.0
 
 Item {
     id: root
 
+    // Colour per message type. Looked up in the delegate rather than stored
+    // with the message, so already-printed lines follow a theme switch.
+    function typeColor(type) {
+        switch(type) {
+            case "debug":    return Theme.c("#969696");
+            case "info":     return Theme.c("#4fc3f7");
+            case "warning":  return Theme.c("#ffb74d");
+            case "critical": return Theme.c("#ef5350");
+            case "fatal":    return "#b71c1c";
+            default:         return Theme.c("#969696");
+        }
+    }
+
     // Called from outside to append messages
     function appendMessage(type, text) {
-        var color;
-        switch(type) {
-            case "debug":    color = "#969696"; break;
-            case "info":     color = "#4fc3f7"; break;
-            case "warning":  color = "#ffb74d"; break;
-            case "critical": color = "#ef5350"; break;
-            case "fatal":    color = "#b71c1c"; break;
-            default:         color = "#969696"; break;
-        }
-
         var prefix;
         switch(type) {
             case "debug":    prefix = "[DBG] ";  break;
@@ -28,7 +32,6 @@ Item {
 
         messagesModel.append({
             "msgType": type,
-            "msgColor": color,
             "msgPrefix": prefix,
             "msgText": text
         })
@@ -45,11 +48,11 @@ Item {
     function highlightValues(text) {
         // Highlight booleans
         text = text.replace(/\b(true|false)\b/g,
-            "<font color='#ce93d8'>$1</font>")
+            "<font color='" + (Theme.dark ? "#ce93d8" : "#8e24aa") + "'>$1</font>")
 
         // Highlight numbers (int and float)
         text = text.replace(/\b(\d+\.?\d*)\b/g,
-            "<font color='#80cbc4'>$1</font>")
+            "<font color='" + (Theme.dark ? "#80cbc4" : "#00796b") + "'>$1</font>")
 
         return text
     }
@@ -81,7 +84,7 @@ Item {
                 implicitWidth: 4
                 implicitHeight: 100
                 radius: 2
-                color: "#555555"
+                color: Theme.c("#555555")
             }
         }
 
@@ -97,7 +100,7 @@ Item {
                 Text {
                     id: prefixText
                     text: msgPrefix
-                    color: msgColor
+                    color: root.typeColor(msgType)
                     font.pixelSize: 12
                     font.family: montserrat.name
                     font.bold: true
@@ -109,7 +112,7 @@ Item {
                     width: parent.width - prefixText.width - 4
                     text: root.highlightValues(msgText)
                     textFormat: Text.RichText
-                    color: msgColor
+                    color: root.typeColor(msgType)
                     font.pixelSize: 12
                     font.family: montserrat.name
                     wrapMode: Text.WrapAnywhere

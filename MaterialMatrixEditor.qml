@@ -18,13 +18,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Controls.Material
+import theme 1.0
 
 Window {
     id: editor
-    width: 640
-    height: 900
-    minimumWidth: 600
-    minimumHeight: 820
+    width: Math.min(640, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth - 40 : 640)
+    height: Math.min(900, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight - 60 : 900)
+    minimumWidth: 480
+    minimumHeight: 360
     modality: Qt.NonModal
     color: theme.windowBg
     title: viewOnly ? qsTr("%1 \u2013 matrix view").arg(viewHeading)
@@ -42,7 +43,7 @@ Window {
     Material.accent: Material.Teal
 
     /// Light/dark switch, bound by the host window so both stay in sync.
-    property bool darkTheme: true
+    property bool darkTheme: Theme.dark
 
     QtObject {
         id: theme
@@ -277,6 +278,14 @@ Window {
         editor.close();
     }
 
+    // Smaller than 600x820 the window scrolls (bars at the bottom and on the
+    // right) instead of cutting the content off -- see ScrollPage.
+    ScrollPage {
+        anchors.fill: parent
+        minContentWidth: 600
+        minContentHeight: 820
+        interactive: false
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 14
@@ -333,7 +342,7 @@ Window {
                 font.family: interFont.name
                 font.pixelSize: 13
             }
-            ComboBox {
+            CappedComboBox {
                 id: typeField
                 Layout.preferredWidth: 110
                 editable: true
@@ -900,4 +909,5 @@ Window {
             }
         }
     }
+    }   // ScrollPage
 }

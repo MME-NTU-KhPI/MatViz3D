@@ -4,16 +4,17 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
 import QtQuick.Controls.Material
+import theme 1.0
 
 Window {
     id: materialDatabaseView
     // Wider by default so the anisotropy panel has room; the minimum stays
     // sized for the table alone, since the panel starts hidden.
-    width: 1660
-    height: 600
+    width: Math.min(1660, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth - 40 : 1660)
+    height: Math.min(600, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight - 60 : 600)
     color: theme.windowBg
-    minimumHeight: 600
-    minimumWidth: 1280
+    minimumHeight: 360
+    minimumWidth: 480
     title: qsTr("Material Data")
 
     Material.theme: materialDatabaseView.darkTheme ? Material.Dark : Material.Light
@@ -23,7 +24,7 @@ Window {
     property int editingColumn: -1
 
     /// Light/dark switch for this window and its anisotropy panel.
-    property bool darkTheme: true
+    property bool darkTheme: Theme.dark
 
     // One place every colour in this window comes from, so the theme toggle is
     // a single flip rather than a hunt through hardcoded hex. Kept as a plain
@@ -91,6 +92,14 @@ Window {
         darkTheme: materialDatabaseView.darkTheme
         visible: false
     }
+
+    // Smaller than 1280x600 the window scrolls (bars at the bottom and on the
+    // right) instead of cutting the content off -- see ScrollPage.
+    ScrollPage {
+        anchors.fill: parent
+        minContentWidth: 1280
+        minContentHeight: 600
+        interactive: false
 
     RowLayout {
         id: mainRowData
@@ -514,7 +523,7 @@ Window {
                     anchors.centerIn: parent
                 }
 
-                onClicked: materialDatabaseView.darkTheme = !materialDatabaseView.darkTheme
+                onClicked: Theme.dark = !Theme.dark
             }
         }
     }
@@ -539,4 +548,5 @@ Window {
             textFaint:  theme.textFaint
         }
     }
+    }   // ScrollPage
 }
