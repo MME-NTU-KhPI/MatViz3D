@@ -75,7 +75,7 @@ Window {
     readonly property var loadLabels: ["exx", "eyy", "ezz", "exy", "eyz", "exz"]
 
     FontLoader { id: inter;      source: "qrc:/fonts/Inter-VariableFont_opsz,wght.ttf" }
-    FontLoader { id: montserrat; source: "qrc:/fonts/Montserrat-VariableFont_wght.ttf" }
+    FontLoader { id: montserrat; source: "qrc:/fonts/Montserrat-Regular.ttf" }
 
     Component.onCompleted: {
         presetBox.currentIndex = 1;
@@ -235,7 +235,7 @@ Window {
                     Label {
                         visible: ctrl.hasResult
                         text: qsTr("Component/deformed-shape controls for the 3D view are in the main window.")
-                        color: Theme.c("#7a7a7a"); font.pixelSize: 11; font.family: inter.name
+                        color: Theme.c("#a3a3a3"); font.pixelSize: 11; font.family: inter.name
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -330,7 +330,7 @@ Window {
                         visible: ctrl.stiffnessIsFFT
                         text: qsTr("FFT: %1 total iterations across the 6 loads. Per-load iterations/error/stress are logged to the Console panel. Live convergence below.")
                               .arg(ctrl.stiffnessTotalIterations)
-                        color: Theme.c("#7a7a7a"); font.pixelSize: 11; font.family: inter.name
+                        color: Theme.c("#a3a3a3"); font.pixelSize: 11; font.family: inter.name
                         wrapMode: Text.WordWrap
                         Layout.fillWidth: true
                     }
@@ -398,7 +398,7 @@ Window {
             Label {
                 visible: ctrl.lastErrorMessage.length > 0
                 text: ctrl.lastErrorMessage
-                color: Theme.c("#ef5350")
+                color: Theme.c("#ff7a77")
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
                 font.family: inter.name

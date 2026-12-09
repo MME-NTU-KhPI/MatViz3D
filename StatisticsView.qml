@@ -27,7 +27,7 @@ Window {
     readonly property int yTicks: 6
 
     FontLoader { id: inter;      source: "qrc:/fonts/Inter-VariableFont_opsz,wght.ttf" }
-    FontLoader { id: montserrat; source: "qrc:/fonts/Montserrat-VariableFont_wght.ttf" }
+    FontLoader { id: montserrat; source: "qrc:/fonts/Montserrat-Regular.ttf" }
 
     ChartTheme { id: chartTheme }
 

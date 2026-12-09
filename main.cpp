@@ -8,6 +8,7 @@
 #include <QtQuickControls2>
 #include <QIcon>
 #include <QSettings>
+#include <QFontDatabase>
 #include "algorithmfactory.h"
 #include "openglwidgetqml.h"
 #include "dbmanager.h"
@@ -275,6 +276,14 @@ int main(int argc, char *argv[])
     NeuralGeneratorController neuralGeneratorController;
     StatisticsController statisticsController;
     ExportController::registerFonts();   // Inter for every exported label
+    // Montserrat as four static weights. The variable font it replaced has
+    // Thin as its default instance, and Qt drew every weight but Bold (a
+    // synthetic emboldening of Thin) as Thin: the pale, hard-to-read labels.
+    // The QML FontLoaders name Montserrat-Regular; the other files only have
+    // to be registered so that font.weight finds a real face.
+    for (const char* w : {"Regular", "Medium", "SemiBold", "Bold"})
+        if (QFontDatabase::addApplicationFont(QStringLiteral(":/fonts/Montserrat-%1.ttf").arg(QLatin1String(w))) < 0)
+            qWarning() << "[fonts] Montserrat" << w << "could not be registered";
     ExportController exportController;
     StressAnalysisController stressAnalysisController;
     TextureController textureController;

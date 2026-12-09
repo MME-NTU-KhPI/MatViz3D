@@ -15,7 +15,7 @@ Window {
 
     FontLoader {
         id: montserrat
-        source: "qrc:/fonts/Montserrat-VariableFont_wght.ttf"
+        source: "qrc:/fonts/Montserrat-Regular.ttf"
     }
 
     // Smaller than 800x600 the window scrolls (bars at the bottom and on the

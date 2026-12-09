@@ -18,7 +18,7 @@ QtObject {
     property color chartTitle:  dark ? "#d9d9d9" : "#1a1a1a"
     property color axisTitle:   dark ? "#c6c6c6" : "#333333"
     property color axisLabel:   dark ? "#969696" : "#555555"
-    property color placeholder: dark ? "#5a5a5a" : "#aaaaaa"
+    property color placeholder: dark ? "#858585" : "#757575"
 
     property color seriesStroke: dark ? "#00897b"   : "#00564d"
     property color seriesFill:   dark ? "#9600564d" : "#5000897b"

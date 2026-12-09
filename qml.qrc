@@ -8,7 +8,10 @@
         <file>MainWindow.qml</file>
         <file>AboutView.qml</file>
         <file>StatisticsView.qml</file>
-        <file>fonts/Montserrat-VariableFont_wght.ttf</file>
+        <file>fonts/Montserrat-Regular.ttf</file>
+        <file>fonts/Montserrat-Medium.ttf</file>
+        <file>fonts/Montserrat-SemiBold.ttf</file>
+        <file>fonts/Montserrat-Bold.ttf</file>
         <file>img/AniOFF.png</file>
         <file>img/AniON.png</file>
         <file>img/check.png</file>

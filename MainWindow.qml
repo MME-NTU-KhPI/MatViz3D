@@ -44,7 +44,7 @@ Window {
 
     FontLoader {
         id: montserrat
-        source: "qrc:/fonts/Montserrat-VariableFont_wght.ttf"
+        source: "qrc:/fonts/Montserrat-Regular.ttf"
     }
 
     Loader {
@@ -539,7 +539,7 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\u2600"            // ☀
                         font.pixelSize: 18
-                        color: Theme.dark ? Theme.c("#7a7a7a") : "#e0a000"
+                        color: Theme.dark ? Theme.c("#a3a3a3") : "#e0a000"
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
@@ -559,7 +559,7 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "\u263E"            // ☾
                         font.pixelSize: 18
-                        color: Theme.dark ? "#4db6ac" : Theme.c("#7a7a7a")
+                        color: Theme.dark ? "#4db6ac" : Theme.c("#a3a3a3")
                         MouseArea {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
@@ -663,7 +663,7 @@ Window {
 
                 Rectangle {
                     // Nearly opaque on the Dataset tab: the 3D axes would show through the list.
-                    color: mainWindow.datasetMode ? Theme.c("#F2282828") : Theme.c("#80282828")
+                    color: mainWindow.datasetMode ? Theme.c("#F2282828") : Theme.c("#d1282828")
                     radius: 13
                     anchors.fill: parent
 
@@ -692,7 +692,7 @@ Window {
                                     readonly property bool active: index === mainWindow.dataTab
                                     Layout.rightMargin: tabRow.narrow ? 8 : 12
                                     text: modelData
-                                    color: active ? Theme.c("#d9d9d9") : Theme.c("#7a7a7a")
+                                    color: active ? Theme.c("#d9d9d9") : Theme.c("#a3a3a3")
                                     font.pixelSize: tabRow.narrow ? 13 : 14
                                     font.family: montserrat.name
                                     font.underline: active
@@ -1633,7 +1633,7 @@ Window {
                                 closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
 
                                 background: Rectangle {
-                                    color: Theme.c("#80282828")
+                                    color: Theme.c("#d1282828")
                                     radius: 13
                                     border.color: Theme.c("#5A5A5A")
                                     border.width: 1
@@ -1759,7 +1759,7 @@ Window {
                             closePolicy: Popup.CloseOnPressOutside | Popup.CloseOnEscape
 
                             background: Rectangle {
-                                color: Theme.c("#80282828")
+                                color: Theme.c("#d1282828")
                                 radius: 13
                                 border.color: Theme.c("#5A5A5A")
                                 border.width: 1
@@ -1888,7 +1888,7 @@ Window {
                                 Text {
                                     topPadding: 4
                                     text: qsTr("Ambient occlusion: %1 %").arg(Math.round(aoSlider.value * 100))
-                                    color: glWidget.shadingModel === 1 ? Theme.c("#d9d9d9") : Theme.c("#707070")
+                                    color: glWidget.shadingModel === 1 ? Theme.c("#d9d9d9") : Theme.c("#949494")
                                     font.pixelSize: 11
                                     font.family: montserrat.name
                                 }
@@ -1904,7 +1904,7 @@ Window {
 
                                 Text {
                                     text: qsTr("Depth cueing: %1 %").arg(Math.round(depthCueSlider.value * 100))
-                                    color: glWidget.shadingModel === 1 ? Theme.c("#d9d9d9") : Theme.c("#707070")
+                                    color: glWidget.shadingModel === 1 ? Theme.c("#d9d9d9") : Theme.c("#949494")
                                     font.pixelSize: 11
                                     font.family: montserrat.name
                                 }
@@ -1974,7 +1974,7 @@ Window {
 
                                 Text {
                                     text: qsTr("Line width: %1 px").arg(outlineWidthSlider.value.toFixed(2))
-                                    color: glWidget.outlines ? Theme.c("#d9d9d9") : Theme.c("#707070")
+                                    color: glWidget.outlines ? Theme.c("#d9d9d9") : Theme.c("#949494")
                                     font.pixelSize: 11
                                     font.family: montserrat.name
                                 }
@@ -2146,7 +2146,7 @@ Window {
 
         Rectangle {
             id: fieldView_rec
-            color: Theme.c("#80282828")
+            color: Theme.c("#d1282828")
             radius: 13
             anchors.fill: parent
 
@@ -2340,7 +2340,7 @@ Window {
 
                                         Text {
                                             text: level === 8 ? qsTr("(Max)") : (level === 0 ? qsTr("(Min)") : "")
-                                            color: Theme.c("#7a7a7a")
+                                            color: Theme.c("#a3a3a3")
                                             font.pixelSize: 10
                                             font.family: inter.name
                                             anchors.verticalCenter: parent.verticalCenter
@@ -2447,7 +2447,7 @@ Window {
 
                         Text {
                             text: qsTr("Right-click legend to change colormap palette")
-                            color: Theme.c("#7a7a7a")
+                            color: Theme.c("#a3a3a3")
                             font.pixelSize: 10
                             font.family: inter.name
                         }

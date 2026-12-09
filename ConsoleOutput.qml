@@ -12,7 +12,7 @@ Item {
             case "debug":    return Theme.c("#969696");
             case "info":     return Theme.c("#4fc3f7");
             case "warning":  return Theme.c("#ffb74d");
-            case "critical": return Theme.c("#ef5350");
+            case "critical": return Theme.c("#ff7a77");
             case "fatal":    return "#b71c1c";
             default:         return Theme.c("#969696");
         }

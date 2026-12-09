@@ -48,7 +48,7 @@ Item {
     Rectangle {
         id: card
         anchors.fill: parent
-        color: Theme.c("#80282828")
+        color: Theme.c("#d1282828")
         radius: 13
         implicitHeight: content.implicitHeight + 30
 

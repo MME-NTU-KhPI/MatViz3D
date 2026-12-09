@@ -27,7 +27,7 @@ Window {
     property int currentView: 0
 
     FontLoader { id: inter;      source: "qrc:/fonts/Inter-VariableFont_opsz,wght.ttf" }
-    FontLoader { id: montserrat; source: "qrc:/fonts/Montserrat-VariableFont_wght.ttf" }
+    FontLoader { id: montserrat; source: "qrc:/fonts/Montserrat-Regular.ttf" }
 
     // Shared with StatisticsView -- one palette definition, one Dark/Light switch.
     ChartTheme { id: chartTheme }

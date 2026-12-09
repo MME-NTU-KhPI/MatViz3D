@@ -30,7 +30,7 @@ QtObject {
     // A few named roles for new code.
     readonly property color windowBackground: c("#363636")
     readonly property color panel:            c("#282828")
-    readonly property color panelTranslucent: c("#80282828")
+    readonly property color panelTranslucent: c("#d1282828")
     readonly property color text:             c("#cfcece")
     readonly property color textStrong:       c("#d9d9d9")
     readonly property color textMuted:        c("#9e9e9e")
@@ -44,6 +44,7 @@ QtObject {
         "#363636": "#dcdee0",
         "#282828": "#f4f4f4",
         "#80282828": "#e6f4f4f4",
+        "#d1282828": "#ebf4f4f4",
         "#e6282828": "#f2f8f8f8",
         "#f2282828": "#f8f8f8f8",
         "#d9202020": "#eef6f6f6",
@@ -84,19 +85,22 @@ QtObject {
         "#cfcece": "#2a2a2a",
         "#c6c6c6": "#383838",
         "#9e9e9e": "#5c5c5c",
-        "#969696": "#727272",
+        "#969696": "#666666",
         "#888888": "#666666",
         "#8a8a8a": "#666666",
         "#808080": "#6a6a6a",
         "#7a7a7a": "#6e6e6e",
+        "#a3a3a3": "#5e5e5e",
+        "#949494": "#6a6a6a",
         "#707070": "#8a8a8a",
 
         // accents that are too pale on a light background
-        "#4fc3f7": "#0277bd",
+        "#4fc3f7": "#01579b",
         "#81c784": "#2e7d32",
-        "#ffb74d": "#c25e00",
-        "#e0a04a": "#a86400",
+        "#ffb74d": "#a14e00",
+        "#e0a04a": "#8a5200",
         "#ef5350": "#c62828",
+        "#ff7a77": "#c62828",
         "#e57373": "#c62828",
         "#ef6f62": "#c62828",
         "#22c3a6": "#00796b",

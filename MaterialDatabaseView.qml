@@ -40,7 +40,7 @@ Window {
         readonly property color textStrong: dark ? "#CFCECE" : "#1c1c1c"
         readonly property color textBody:   dark ? "#c6c6c6" : "#333333"
         readonly property color textDim:    dark ? "#9e9e9e" : "#5c5c5c"
-        readonly property color textFaint:  dark ? "#6a6a6a" : "#8a8a8a"
+        readonly property color textFaint:  dark ? "#8c8c8c" : "#6b6b6b"
         readonly property color buttonBg:   dark ? "#303030" : "#ececec"
         readonly property color buttonHover:dark ? "#3a3a3a" : "#dcdcdc"
         readonly property color buttonEdge: dark ? "#969696" : "#b0b0b0"
