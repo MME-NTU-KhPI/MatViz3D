@@ -19,6 +19,16 @@ ComboBox {
 
     property real maxPopupFraction: 0.7
 
+    // The Material ComboBox of older Qt 6 (6.4, as Linux distributions ship
+    // it) keeps 6 px insets above and below its background, so a box given
+    // height: 28 drew a 16 px frame next to 28 px text fields. Newer Material
+    // has no insets, which is why Windows (Qt 6.8 / 6.12) hardly showed it.
+    // Zero them so the frame fills the box's height on every version.
+    topInset: 0
+    bottomInset: 0
+    leftInset: 0
+    rightInset: 0
+
     popup: Popup {
         y: control.height
         width: Math.max(control.width, implicitContentWidth + leftPadding + rightPadding)

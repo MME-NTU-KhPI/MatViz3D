@@ -176,6 +176,9 @@ Window {
                 displayText: currentIndex === -1 ? "-----" : currentText
                 font.pointSize: 10
                 font.family: montserrat.name
+                // Older Material (Qt 6.4) insets the background by 6 px top and bottom.
+                topInset: 0
+                bottomInset: 0
 
                 background: Rectangle {
                     color: chartTheme.controlBackground
