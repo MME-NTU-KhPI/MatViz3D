@@ -33,6 +33,7 @@ constexpr double kFloatFloor = 1e-5;  // the tightest tolerance a single-precisi
 constexpr int kRoundSteps = 2000;     // CG steps of one round at most: a badly conditioned cell (the continuous scheme on
                                       // pores) stalls in single precision, a fresh round from the true residual goes on
 constexpr double kVoidNu = 0.3;
+constexpr double kHillTol = 1e-3;         // the most <strain : stress> may miss E : <stress> (share of the largest work)
 constexpr double kTableContrast = 1e-3;   // softest / stiffest C11 from which the Nyquist modes take the projector table
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1171,7 +1172,7 @@ constexpr size_t kHostBudget = size_t(3) << 30;
 bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::vector<float>& libf, double contrast,
                 const std::vector<double>& rs, const std::vector<double>& rc, const std::vector<double>* nyq,
                 const std::vector<float>& nyqf, const LoadProgress& progress,
-                const std::atomic<bool>* cancel, BatchResult& out)
+                const std::atomic<bool>* cancel, BatchResult& out, std::vector<std::array<double, 2>>& hill)
 {
     const int n = bt.n;
     const int pairs = (count + 1) / 2;
@@ -1297,10 +1298,19 @@ bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::ve
                 else setLoadRaw(e, eOld, l, xf, s[size_t(l)]);
             }
         rel = residual();
-        // A projected correction that gained less than a factor 2: that load goes on with the corrections as they come.
+        // A projected correction that gained less than a factor 2: that load goes on with the corrections as they come
+        // - unless its conjugate gradients stopped at the step cap short of `inner`. Such an iterate is no solution of
+        // anything, and taken unprojected it brings strains that A hardly sees (C^-1 of an equilibrated stress, huge in
+        // the void) but that move the mean stress: DLCA 50 % at 32^3 with the 1e-4 void, the plain round stopped at
+        // 2 000 steps, the unprojected iterates came back with |e| ~ 4 000 against ~ 6, later rounds brought the
+        // residual to 3e-6 and C was nonsense (E x 3.5 TPa, a negative G). A capped round keeps its correction
+        // projected, or not at all (below: a load it made worse takes it back).
+        std::array<bool, 6> capped{};
+        for (int l = 0; l < count; ++l) capped[size_t(l)] = s[size_t(l)] > 0.0 && !(innerRel[size_t(l)] < inner);
         bool again = false;
         for (int l = 0; l < count; ++l)
-            if (s[size_t(l)] > 0.0 && project[size_t(l)] && open(l) && !(rel[size_t(l)] <= 0.5 * before[size_t(l)])) {
+            if (s[size_t(l)] > 0.0 && project[size_t(l)] && !capped[size_t(l)] && open(l)
+                && !(rel[size_t(l)] <= 0.5 * before[size_t(l)])) {
                 project[size_t(l)] = false;
                 setLoadRaw(e, eOld, l, xf, s[size_t(l)]);
                 again = true;
@@ -1318,6 +1328,15 @@ bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::ve
         if (progress)
             for (int l = 0; l < count; ++l)
                 if (s[size_t(l)] > 0.0) progress(first + l, total[size_t(l)], rel[size_t(l)]);
+        if (std::getenv("MATVIZ_GPU_SOLVER_TRACE")) {   // a line per round and load on stderr
+            const std::array<double, 6> en = norms2(e, n3, pairs);
+            std::fprintf(stderr, "[gpu solve] loads %d..%d round %d%s inner %.1e\n", first, first + count - 1, rounds,
+                         plain ? " (plain)" : "", inner);
+            for (int l = 0; l < count; ++l)
+                std::fprintf(stderr, "    load %d: its %5d  cg %.2e  rel %.2e -> %.2e  |e| %.3e%s\n", first + l, its[size_t(l)],
+                             innerRel[size_t(l)], before[size_t(l)], rel[size_t(l)], std::sqrt(en[size_t(l)] / double(n3)),
+                             project[size_t(l)] ? "" : "  raw");
+        }
         if (cancel && cancel->load()) return false;
         if (undone && !plain) break;   // the corrections stopped helping: what there is, is the answer
     }
@@ -1359,6 +1378,14 @@ bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::ve
             energy += w;
             if (ph == bt.softPhase) softEnergy += w;
         }
+        // Hill's lemma: for a compatible zero-mean e and an equilibrated stress <strain : stress> = E : <stress>, up to
+        // the residual. solveBatch() checks it over all loads once they are solved.
+        double work = 0.0;
+        for (int i = 0; i < 6; ++i) work += E[size_t(i)] * sum[i] / double(n3);
+        hill[size_t(k)] = { energy / double(n3), work };
+        if (std::getenv("MATVIZ_GPU_SOLVER_TRACE"))
+            std::fprintf(stderr, "    load %d: <strain : stress> %.6e  E : <stress> %.6e  share %.4f\n", k, energy / double(n3),
+                         work, energy != 0.0 ? (energy - softEnergy) / energy : 1.0);
         for (int i = 0; i < 6; ++i) out.meanStress[size_t(k)][size_t(i)] = sum[i] / double(n3);
         out.softShare[size_t(k)] = energy != 0.0 ? (energy - softEnergy) / energy : 1.0;
         if (bt.keepStrain) out.strain[size_t(k)] = std::move(field);
@@ -1492,16 +1519,37 @@ BatchResult solveBatch(const Batch& bt, const LoadProgress& progress, const std:
     out.residual.assign(size_t(count), 0.0);
     out.iterations.assign(size_t(count), 0);
     out.softShare.assign(size_t(count), 1.0);
+    std::vector<std::array<double, 2>> hill(size_t(count), std::array<double, 2>{ 0.0, 0.0 });   // <strain : stress>, E : <stress>
 
     std::lock_guard<std::mutex> lock(c.solving);
     try {
         for (int first = 0; first < count; first += per) {
             const int k = std::min(per, count - first);
-            if (!solveChunk(c, bt, first, k, libf, contrast, rs, rc, nyq.empty() ? nullptr : &nyq, nyqf, progress, cancel, out)) {
+            if (!solveChunk(c, bt, first, k, libf, contrast, rs, rc, nyq.empty() ? nullptr : &nyq, nyqf, progress, cancel, out,
+                            hill)) {
                 out.cancelled = true;
                 out.seconds = elapsed();
                 out.strain.clear();
                 return out;
+            }
+        }
+        // Hill's lemma over the loads: a load whose <strain : stress> misses E : <stress> by more than kHillTol of the
+        // largest work of the batch holds strains that are not a solution (see the capped rounds in solveChunk()),
+        // whatever its residual says - no answer then, the CPU solves instead. Measured against the largest work, the
+        // scale of C the answer is judged on: a load the 1e-6 void alone carries (a cell without a solid path that
+        // way, its modulus 1e-5 of the others) misses by a few per cent of its own small work on the GPU, while the
+        // broken answers missed by 1e4 times the largest.
+        double largest = 0.0;
+        for (const auto& h : hill) largest = std::max({ largest, std::abs(h[0]), std::abs(h[1]) });
+        for (int l = 0; l < count; ++l) {
+            const double off = largest > 0.0 ? std::abs(hill[size_t(l)][0] - hill[size_t(l)][1]) / largest : 0.0;
+            if (std::getenv("MATVIZ_GPU_SOLVER_TRACE"))
+                std::fprintf(stderr, "[gpu solve] load %d: Hill's lemma off by %.2e of the largest work\n", l, off);
+            if (!(off <= kHillTol)) {
+                char why[220];
+                std::snprintf(why, sizeof why, "load %d: <strain : stress> = %.3g Pa against E : <stress> = %.3g Pa, the answer "
+                              "is not a solution (Hill's lemma)", l + 1, hill[size_t(l)][0], hill[size_t(l)][1]);
+                throw std::runtime_error(why);
             }
         }
         out.converged = std::all_of(out.residual.begin(), out.residual.end(), [&](double r) { return r < bt.tol; });

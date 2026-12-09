@@ -158,6 +158,11 @@ static void attachGpu(StressAnalysisFFT& sa, FFTSolverSession& session, int N)
             b.rotated = q.rotated;
             b.tol = q.tol;
             b.maxIter = std::max(q.max_iter, 10000);   // a CG step on the GPU costs milliseconds; the cap of 1000 is the CPU's
+            // A cell whose softest phase is below 1e-3 of the stiffest (pores at the 1e-4 or 1e-6 void) is solved in
+            // rounds of single-precision CG to 1e-3 from the true residual from the start: one long run straight to the
+            // tolerance stalls in single precision on such cells (DLCA 50 % at 32^3, void 1e-4: 2 000 steps wasted,
+            // then 540 in rounds). Polycrystals and composites keep the one run (Cu: 14 steps).
+            b.refineBelowContrast = 1e-3;
             b.softPhase = 0;          // grain id 0 is the void
             b.keepStrain = true;
             fftgpu::LoadProgress progress;
