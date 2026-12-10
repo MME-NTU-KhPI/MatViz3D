@@ -91,7 +91,7 @@ void StiffnessSurfaceItem::setTwistMode(int m)
     scheduleRebuild();
 }
 
-void StiffnessSurfaceItem::setPalette(int p)
+void StiffnessSurfaceItem::setColorMap(int p)
 {
     p = std::clamp(p, 0, matviz_cmap::kPaletteCount - 1);
     if (int(m_params.palette) == p) return;

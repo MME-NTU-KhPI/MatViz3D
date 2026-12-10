@@ -38,7 +38,7 @@ class StiffnessSurfaceItem : public QQuickFramebufferObject
     Q_PROPERTY(double spinDeg    READ spinDeg    WRITE setSpinDeg    NOTIFY paramsChanged)
     /// See mvsurf::TwistMode. 0=mean, 1=min, 2=max, 3=fixed spinDeg.
     Q_PROPERTY(int    twistMode  READ twistMode  WRITE setTwistMode  NOTIFY paramsChanged)
-    Q_PROPERTY(int    palette    READ palette    WRITE setPalette    NOTIFY paramsChanged)
+    Q_PROPERTY(int    colorMap   READ colorMap   WRITE setColorMap   NOTIFY paramsChanged)  // not "palette": Item.palette exists
     Q_PROPERTY(bool   wireframe  READ wireframe  WRITE setWireframe  NOTIFY paramsChanged)
     Q_PROPERTY(bool   showAxes   READ showAxes   WRITE setShowAxes   NOTIFY paramsChanged)
     /// Viewport clear colour. Exposed so the panel's light/dark theme reaches
@@ -80,8 +80,8 @@ public:
     void   setSpinDeg(double d);
     int    twistMode() const { return int(m_params.twist); }
     void   setTwistMode(int m);
-    int    palette() const { return int(m_params.palette); }
-    void   setPalette(int p);
+    int    colorMap() const { return int(m_params.palette); }
+    void   setColorMap(int p);
     bool   wireframe() const { return m_wireframe; }
     void   setWireframe(bool w);
     bool   showAxes() const { return m_showAxes; }
