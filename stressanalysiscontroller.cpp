@@ -23,10 +23,11 @@ StressAnalysisController* StressAnalysisController::s_instance = nullptr;
 namespace {
 bool isAnsys(const QString& solver) { return solver.compare("ansys", Qt::CaseInsensitive) == 0; }
 
-// Label + tensor_components enum value. ANSYS has all 16 plottable
-// components (nodal displacement + stress + strain); FFT has no nodal
-// displacement field, so it's missing UX/UY/UZ/USUM. SEQV sits at index 6 in
-// both lists so it can serve as the shared default selection.
+// Label + tensor_components enum value. ANSYS has all plottable components
+// (nodal displacement + stress + strain). The FFT list is the same; its
+// displacement is integrated from the strain field and shows only when the
+// field has it (fftComponents()). SEQV sits at index 6 in both lists so it can
+// serve as the shared default selection.
 struct ComponentEntry { const char* label; int value; };
 const ComponentEntry kAnsysComponents[] = {
     {"SX", SX}, {"SY", SY}, {"SZ", SZ}, {"SXY", SXY}, {"SYZ", SYZ}, {"SXZ", SXZ}, {"von Mises (SEQV)", SEQV},
@@ -34,11 +35,15 @@ const ComponentEntry kAnsysComponents[] = {
     {"UX", UX}, {"UY", UY}, {"UZ", UZ}, {"USUM", USUM},
     {"Schmid Factor", SCHMID_FACTOR}, {"Yield Status", YIELD_STATUS},
 };
-const ComponentEntry kFFTComponents[] = {
-    {"SX", SX}, {"SY", SY}, {"SZ", SZ}, {"SXY", SXY}, {"SYZ", SYZ}, {"SXZ", SXZ}, {"von Mises (SEQV)", SEQV},
-    {"EpsX", EpsX}, {"EpsY", EpsY}, {"EpsZ", EpsZ}, {"EpsXY", EpsXY}, {"EpsYZ", EpsYZ}, {"EpsXZ", EpsXZ}, {"eqv. strain", EpsEQV},
-    {"Schmid Factor", SCHMID_FACTOR}, {"Yield Status", YIELD_STATUS},
-};
+std::vector<ComponentEntry> fftComponents(const FieldVisualizationData& f)
+{
+    std::vector<ComponentEntry> out;
+    for (const auto& c : kAnsysComponents) {
+        const bool disp = c.value == UX || c.value == UY || c.value == UZ || c.value == USUM;
+        if (!disp || f.componentValid[c.value]) out.push_back(c);
+    }
+    return out;
+}
 constexpr int kDefaultComponentIndex = 6; // SEQV, in both lists
 }
 
@@ -206,7 +211,7 @@ QStringList StressAnalysisController::fieldComponents() const
     if (m_lastResult.ansysField) {
         for (const auto& c : kAnsysComponents) list << QString::fromLatin1(c.label);
     } else if (m_lastResult.fftField) {
-        for (const auto& c : kFFTComponents) list << QString::fromLatin1(c.label);
+        for (const auto& c : fftComponents(*m_lastResult.fftField)) list << QString::fromLatin1(c.label);
     }
     return list;
 }
@@ -218,8 +223,8 @@ int StressAnalysisController::currentComponentEnum() const
         return kAnsysComponents[std::clamp(m_fieldComponentIndex, 0, n - 1)].value;
     }
     if (m_lastResult.fftField) {
-        const int n = int(sizeof(kFFTComponents) / sizeof(kFFTComponents[0]));
-        return kFFTComponents[std::clamp(m_fieldComponentIndex, 0, n - 1)].value;
+        const auto list = fftComponents(*m_lastResult.fftField);
+        return list[std::clamp(m_fieldComponentIndex, 0, int(list.size()) - 1)].value;
     }
     return SEQV;
 }

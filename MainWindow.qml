@@ -2143,6 +2143,39 @@ Window {
             return min + (max - min) * (lvl / 8.0);
         }
 
+        // Legend ticks share one power of ten (shown in the title, "×10⁻³") and one number of decimals, so the
+        // labels read as one scale instead of a mix of 0.0014383 and -3.124e-4.
+        readonly property real legendAbsMax: {
+            var lo = stressAnalysisController.fieldMin, hi = stressAnalysisController.fieldMax;
+            if (lo === undefined || isNaN(lo)) lo = 0;
+            if (hi === undefined || isNaN(hi)) hi = 0;
+            return Math.max(Math.abs(lo), Math.abs(hi));
+        }
+        readonly property int legendExp: {
+            if (!(legendAbsMax > 0) || !isFinite(legendAbsMax)) return 0;
+            var e = Math.floor(Math.log(legendAbsMax) / Math.LN10 + 1e-9);
+            return (e >= 0 && e <= 2) ? 0 : e;   // 1 .. 999 read fine as they are
+        }
+        readonly property int legendDecimals: {
+            var lo = stressAnalysisController.fieldMin, hi = stressAnalysisController.fieldMax;
+            if (lo === undefined || hi === undefined || isNaN(lo) || isNaN(hi)) return 2;
+            var tick = Math.abs(hi - lo) / 4 / Math.pow(10, legendExp);   // the spacing of the labelled ticks
+            if (!(tick > 0)) return 2;
+            return Math.max(0, Math.min(4, 1 - Math.floor(Math.log(tick) / Math.LN10 + 1e-9)));
+        }
+        function superscript(n) {
+            var digits = "⁰¹²³⁴⁵⁶⁷⁸⁹", out = "", t = String(Math.abs(n));
+            for (var i = 0; i < t.length; ++i) out += digits[t.charCodeAt(i) - 48];
+            return (n < 0 ? "⁻" : "") + out;
+        }
+        readonly property string legendScaleText: legendExp === 0 ? "" : "×10" + superscript(legendExp)
+        function legendFmt(v) {
+            if (v === undefined || v === null || isNaN(v)) return "0";
+            var t = (v / Math.pow(10, legendExp)).toFixed(legendDecimals);
+            if (parseFloat(t) === 0) t = (0).toFixed(legendDecimals);   // no "-0.00"
+            return t.replace("-", "\u2212");
+        }
+
         function fieldFmt(v) {
             if (v === undefined || v === null || isNaN(v)) return "0";
             if (Math.abs(v) >= 10000 || (Math.abs(v) < 0.001 && v !== 0))
@@ -2220,7 +2253,8 @@ Window {
 
                             Text {
                                 id: legendTitleText
-                                text: qsTr("Colormap Legend")
+                                text: qsTr("Colormap Legend") + (_itemFieldView.legendScaleText !== ""
+                                      ? "  (" + _itemFieldView.legendScaleText + ")" : "")
                                 color: Theme.c("#d9d9d9")
                                 font.pixelSize: 13
                                 font.family: inter.name
@@ -2336,7 +2370,7 @@ Window {
 
                                         Text {
                                             width: 80
-                                            text: _itemFieldView.fieldFmt(val)
+                                            text: _itemFieldView.legendFmt(val)
                                             color: (level === 8 || level === 0) ? Theme.c("#ffffff") : Theme.c("#c6c6c6")
                                             font.pixelSize: 11
                                             font.family: inter.name
@@ -2390,63 +2424,37 @@ Window {
                                 }
                             }
 
-                            // Values below the color bar
+                            // Values below the color bar: one scale (power of ten in the title), one style;
+                            // the 25 / 75 % labels only when they keep clear of their neighbours.
                             Item {
+                                id: hTicks
                                 width: parent.width
                                 height: 16
 
-                                // Min (0%)
-                                Text {
-                                    anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(0))
-                                    color: Theme.c("#ffffff")
-                                    font.pixelSize: 10
-                                    font.family: inter.name
-                                    font.weight: Font.DemiBold
+                                FontMetrics { id: hTickFm; font.pixelSize: 10; font.family: inter.name }
+                                // left edge of tick k (0..4) as placed below: centred on its level, kept inside the bar
+                                function tickX(k) {
+                                    var w = hTickFm.advanceWidth(_itemFieldView.legendFmt(_itemFieldView.levelVal(2 * k)));
+                                    return Math.round(Math.max(0, Math.min(width - w, width * k / 4 - w / 2)));
+                                }
+                                function tickRight(k) {
+                                    return tickX(k) + hTickFm.advanceWidth(_itemFieldView.legendFmt(_itemFieldView.levelVal(2 * k)));
                                 }
 
-                                // 25% (Level 2)
-                                Text {
-                                    x: Math.round((parent.width * 0.25) - (width / 2))
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(2))
-                                    color: Theme.c("#9e9e9e")
-                                    font.pixelSize: 10
-                                    font.family: inter.name
-                                    visible: parent.width >= 310
-                                }
-
-                                // Mid (50% - Level 4)
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(4))
-                                    color: Theme.c("#c6c6c6")
-                                    font.pixelSize: 10
-                                    font.family: inter.name
-                                }
-
-                                // 75% (Level 6)
-                                Text {
-                                    x: Math.round((parent.width * 0.75) - (width / 2))
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(6))
-                                    color: Theme.c("#9e9e9e")
-                                    font.pixelSize: 10
-                                    font.family: inter.name
-                                    visible: parent.width >= 310
-                                }
-
-                                // Max (100%)
-                                Text {
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: _itemFieldView.fieldFmt(_itemFieldView.levelVal(8))
-                                    color: Theme.c("#ffffff")
-                                    font.pixelSize: 10
-                                    font.family: inter.name
-                                    font.weight: Font.DemiBold
+                                // levels 0, 2, 4, 6, 8 at 0, 25, 50, 75, 100 %
+                                Repeater {
+                                    model: 5
+                                    Text {
+                                        x: hTicks.tickX(index)
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: _itemFieldView.legendFmt(_itemFieldView.levelVal(2 * index))
+                                        color: Theme.c("#c6c6c6")
+                                        font.pixelSize: 10
+                                        font.family: inter.name
+                                        // an odd tick shows only when it keeps 8 px from both neighbours
+                                        visible: index % 2 === 0
+                                                 || (x > hTicks.tickRight(index - 1) + 8 && hTicks.tickRight(index) < hTicks.tickX(index + 1) - 8)
+                                    }
                                 }
                             }
                         }

@@ -524,6 +524,107 @@ public:
         return r;
     }
 
+    // Displacement of the last load case at every voxel centre, in voxel edges (pipeline ux, uy, uz; index
+    // (iz * ny + iy) * nx + ix, the void included). The FFT solver has no displacement unknown, so it is
+    // integrated from the full strain field: u = E . x + u~, E the mean strain, x the voxel centre measured from
+    // the cell's corner, u~ the zero-mean periodic field whose symmetric gradient is closest to the strain
+    // fluctuation - per Fourier mode u~_i = -i (2 xi_j e_ij / |xi|^2 - xi_i xi_k xi_l e_kl / |xi|^4), the exact
+    // inverse of e = sym grad u for a compatible field (continuous wave vector; Nyquist modes dropped). Returns
+    // false when no load case has been solved.
+    // corner_fluct, when given, gets u~ alone at the voxel corners: entry (iz * ny + iy) * nx + ix is the corner
+    // at (ix, iy, iz), the low corner of that voxel; the corner at ix = nx is the one at 0 (u~ is periodic). It
+    // is the same Fourier series read half a voxel lower along every axis, which the deformed 3D view needs:
+    // neighbouring voxels share their corners, so the cell deforms without gaps.
+    bool last_displacement(std::vector<std::array<float, 3>>& u,
+                           std::vector<std::array<float, 3>>* corner_fluct = nullptr) const {
+        u.clear();
+        if (corner_fluct) corner_fluct->clear();
+        const bool batch = last_from_batch_ && last_strain_.size() == 6 * N_;
+        if (!batch && !H_) return false;
+        // tensor components e_ij from the Mandel order (11, 22, 33, sqrt2 23, sqrt2 13, sqrt2 12)
+        static const int ti[6] = {0, 1, 2, 1, 0, 0}, tj[6] = {0, 1, 2, 2, 2, 1};
+        const double is2 = 1.0 / std::sqrt(2.0);
+        std::vector<ffth::cd> e[6];
+        double mean[6] = {0, 0, 0, 0, 0, 0};
+        for (int c = 0; c < 6; ++c) {
+            e[c].resize(N_);
+            const double f = c < 3 ? 1.0 : is2;
+            if (batch) {
+                for (std::size_t p = 0; p < N_; ++p) e[c][p] = f * last_strain_[static_cast<std::size_t>(c) * N_ + p];
+            } else {
+                const std::vector<std::complex<double>>& s = H_->strain_component(c);
+                if (s.size() != N_) return false;
+                for (std::size_t p = 0; p < N_; ++p) e[c][p] = f * s[p].real();
+            }
+            for (std::size_t p = 0; p < N_; ++p) mean[c] += e[c][p].real();
+            mean[c] /= static_cast<double>(N_);
+            ffth::fft3d(e[c], nx_, ny_, nz_, true);
+        }
+        std::vector<ffth::cd> uh[3];
+        for (auto& v : uh) v.assign(N_, ffth::cd(0.0, 0.0));
+        const double twoPi = 2.0 * M_PI;
+        const int n[3] = {nx_, ny_, nz_};
+        for (int iz = 0; iz < nz_; ++iz)
+            for (int iy = 0; iy < ny_; ++iy)
+                for (int ix = 0; ix < nx_; ++ix) {
+                    const int q[3] = {ix, iy, iz};
+                    double xi[3];
+                    bool skip = false;
+                    for (int d = 0; d < 3; ++d) {
+                        int s = q[d] <= n[d] / 2 ? q[d] : q[d] - n[d];
+                        if (n[d] % 2 == 0 && q[d] == n[d] / 2) skip = true;   // Nyquist: no sign, no derivative
+                        xi[d] = twoPi * s / n[d];
+                    }
+                    const double k2 = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
+                    if (skip || k2 <= 0.0) continue;
+                    const std::size_t p = (static_cast<std::size_t>(iz) * ny_ + iy) * nx_ + ix;
+                    ffth::cd t[3][3];
+                    for (int c = 0; c < 6; ++c) { t[ti[c]][tj[c]] = e[c][p]; t[tj[c]][ti[c]] = e[c][p]; }
+                    ffth::cd a[3], b(0.0, 0.0);
+                    for (int i = 0; i < 3; ++i) {
+                        a[i] = 0.0;
+                        for (int j = 0; j < 3; ++j) { a[i] += xi[j] * t[i][j]; b += xi[i] * xi[j] * t[i][j]; }
+                    }
+                    for (int i = 0; i < 3; ++i)
+                        uh[i][p] = ffth::cd(0.0, -1.0) * (2.0 * a[i] / k2 - xi[i] * b / (k2 * k2));
+                }
+        const double inv = 1.0 / static_cast<double>(N_);
+        if (corner_fluct) {
+            std::vector<ffth::cd> c;
+            corner_fluct->assign(N_, {0.0f, 0.0f, 0.0f});
+            for (int i = 0; i < 3; ++i) {
+                c = uh[i];
+                for (int iz = 0; iz < nz_; ++iz)
+                    for (int iy = 0; iy < ny_; ++iy)
+                        for (int ix = 0; ix < nx_; ++ix) {
+                            const int q[3] = {ix, iy, iz};
+                            double phase = 0.0;   // e^{-i xi . (1/2, 1/2, 1/2)}: the centre series at the low corner
+                            for (int d = 0; d < 3; ++d) {
+                                const int sq = q[d] <= n[d] / 2 ? q[d] : q[d] - n[d];
+                                phase -= 0.5 * twoPi * sq / n[d];
+                            }
+                            c[(static_cast<std::size_t>(iz) * ny_ + iy) * nx_ + ix] *= std::polar(1.0, phase);
+                        }
+                ffth::fft3d(c, nx_, ny_, nz_, false);
+                for (std::size_t p = 0; p < N_; ++p) (*corner_fluct)[p][i] = float(c[p].real() * inv);
+            }
+        }
+        for (auto& v : uh) ffth::fft3d(v, nx_, ny_, nz_, false);
+        // mean tensor strain
+        double E[3][3];
+        for (int c = 0; c < 6; ++c) { E[ti[c]][tj[c]] = mean[c]; E[tj[c]][ti[c]] = mean[c]; }
+        u.resize(N_);
+        for (int iz = 0; iz < nz_; ++iz)
+            for (int iy = 0; iy < ny_; ++iy)
+                for (int ix = 0; ix < nx_; ++ix) {
+                    const std::size_t p = (static_cast<std::size_t>(iz) * ny_ + iy) * nx_ + ix;
+                    const double x[3] = {ix + 0.5, iy + 0.5, iz + 0.5};
+                    for (int i = 0; i < 3; ++i)
+                        u[p][i] = float(E[i][0] * x[0] + E[i][1] * x[1] + E[i][2] * x[2] + uh[i][p].real() * inv);
+                }
+        return true;
+    }
+
     // --- Phase 1.0: effective compliance/stiffness in the pipeline basis ----
     //  Six canonical unit tensor-strain solves.  Column j of C = macro stress
     //  produced by e_j.  Then S = C^{-1}.  Returns false if C is singular.

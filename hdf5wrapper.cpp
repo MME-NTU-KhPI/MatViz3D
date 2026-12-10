@@ -288,6 +288,15 @@ QString saveSingleShotResultToHDF5(const QString& filename,
             row[SEQV]   = r.fftField->perVoxel[SEQV][idx];
             row[EpsEQV] = r.fftField->perVoxel[EpsEQV][idx];
 
+            // displacement integrated from the strain field (FFTSolverSession::last_displacement), when the
+            // field has it; voxel edges
+            if (r.fftField->componentValid[UX]) {
+                row[UX]   = r.fftField->perVoxel[UX][idx];
+                row[UY]   = r.fftField->perVoxel[UY][idx];
+                row[UZ]   = r.fftField->perVoxel[UZ][idx];
+                row[USUM] = r.fftField->perVoxel[USUM][idx];
+            }
+
             for (int c = 0; c < total_columns; ++c) {
                 avg[c] += row[c];
                 mx[c]  = std::max(mx[c], row[c]);

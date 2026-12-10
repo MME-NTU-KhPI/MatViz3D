@@ -1524,10 +1524,14 @@ void OpenGLWidgetQML::calculateScene()
 
                     if (showDeformed)
                     {
-                        // FFT has no nodal displacement field: approximate the deformed
-                        // shape by applying the RVE macro (tensor) strain as a uniform
-                        // affine map u = eps.x to every corner's undeformed world position.
+                        // u = eps.x + u~: the RVE macro (tensor) strain as an affine map of
+                        // every corner's undeformed world position, plus the periodic
+                        // fluctuation integrated from the strain field at the voxel corners
+                        // (FFTSolverSession::last_displacement). Without it (a field read
+                        // from HDF5) the affine part alone.
                         const double* eps = fftField->macroStrain;
+                        const int nc = fftField->numCubes;
+                        const bool fluct = nc > 0 && fftField->cornerFluct.size() == size_t(nc) * nc * nc;
                         for (int l = 0; l < 8; l++)
                         {
                             const float wx = v.x + node_coordinates[l][0] * cubeSize;
@@ -1536,7 +1540,15 @@ void OpenGLWidgetQML::calculateScene()
                             const float dx = float(eps[0] * wx + eps[3] * wy + eps[5] * wz);
                             const float dy = float(eps[3] * wx + eps[1] * wy + eps[4] * wz);
                             const float dz = float(eps[5] * wx + eps[4] * wy + eps[2] * wz);
-                            node_disp[l] = {dx * deformedScale, dy * deformedScale, dz * deformedScale};
+                            float fx = 0.0f, fy = 0.0f, fz = 0.0f;
+                            if (fluct) {
+                                const auto& f = fftField->cornerFluct[fftField->denseIndex(
+                                    (k + int(node_coordinates[l][0])) % nc,
+                                    (i + int(node_coordinates[l][1])) % nc,
+                                    (j + int(node_coordinates[l][2])) % nc)];
+                                fx = f[0] * cubeSize; fy = f[1] * cubeSize; fz = f[2] * cubeSize;
+                            }
+                            node_disp[l] = {(dx + fx) * deformedScale, (dy + fy) * deformedScale, (dz + fz) * deformedScale};
                         }
                     }
                 }

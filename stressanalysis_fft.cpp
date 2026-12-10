@@ -424,6 +424,8 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numP
             auto r = session.solveLoadCaseFull(eps, vstrain_eng);
 
             const int nv = (int)r.voxel_idx.size();
+            std::vector<std::array<float, 3>> disp;
+            const bool hasDisp = session.last_displacement(disp) && disp.size() == size_t(N) * N * N;
 
             // build the 22-column per-voxel result table
             std::vector<std::vector<float>> results(nv, std::vector<float>(ResCol::R_NCOLS, 0.0f));
@@ -440,7 +442,12 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numP
                 auto& row = results[e];
                 row[R_ID]  = float(idx + 1);
                 row[R_X]   = float(ix); row[R_Y] = float(iy); row[R_Z] = float(iz);
-                // R_UX..R_UZ left 0 (FFT yields fields, not nodal displacements)
+                // displacement integrated from the strain field (FFTSolverSession::last_displacement)
+                if (hasDisp) {
+                    const auto& d = disp[static_cast<size_t>(idx)];
+                    row[R_UX] = d[0]; row[R_UY] = d[1]; row[R_UZ] = d[2];
+                    row[R_USUM] = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                }
                 row[R_SX]  = float(s[0]); row[R_SY]  = float(s[1]); row[R_SZ]  = float(s[2]);
                 row[R_SXY] = float(s[3]); row[R_SYZ] = float(s[4]); row[R_SXZ] = float(s[5]);
                 row[R_EX]  = float(g[0]); row[R_EY]  = float(g[1]); row[R_EZ]  = float(g[2]);
@@ -633,6 +640,26 @@ SingleShotResult StressAnalysisFFT::solveSingleLoadCase(short int numCubes, shor
             for (int c = 0; c < 6; ++c) setVal(strainComp[c], denseIdx, float(eng[c]));
             setVal(SEQV,   denseIdx, float(vonMisesPipeline(s.data())));
             setVal(EpsEQV, denseIdx, float(eqvStrainPipeline(eng.data())));
+        }
+        // displacement integrated from the strain field (voxel edges; the void too, so the solid's
+        // neighbourhood keeps its range)
+        std::vector<std::array<float, 3>> disp;
+        if (session.last_displacement(disp, &field->cornerFluct) && disp.size() == denseN) {
+            static const int dispComp[3] = {UX, UY, UZ};
+            for (int c : dispComp) initComp(c);
+            initComp(USUM);
+            // every voxel gets its value (a file written from this field rebuilds the corner displacements
+            // from the centres, void included); the colour range is the solid's
+            for (size_t p = 0; p < denseN; ++p) {
+                const auto& d = disp[p];
+                for (int c = 0; c < 3; ++c) field->perVoxel[dispComp[c]][p] = d[c];
+                field->perVoxel[USUM][p] = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            }
+            for (int vi : r.voxel_idx) {
+                const auto& d = disp[static_cast<size_t>(vi)];
+                for (int c = 0; c < 3; ++c) setVal(dispComp[c], vi, d[c]);
+                setVal(USUM, vi, std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+            }
         }
         for (int i = 0; i < 6; ++i) field->macroStrain[i] = r.macro_strain[i];
         populateFFTFieldSchmidAndYield(*field, voxels, session.local_cs(), mvh::YieldCriterionParams{});

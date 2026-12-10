@@ -23,9 +23,10 @@
 // it already uses for grain id.
 //
 // Indexed by tensor_components (ansyswrapper.h). The FFT solver has no nodal
-// displacement field, so only SX..SXZ, SEQV, EpsX..EpsXZ, EpsEQV are
-// populated; componentValid[component] is false for the unused UX/UY/UZ/USUM
-// slots (and for ID/X/Y/Z, which aren't results).
+// displacement unknown: UX/UY/UZ/USUM are the displacement at the voxel centre
+// integrated from the strain field (FFTSolverSession::last_displacement, voxel
+// edges), valid when that was done; componentValid is false for the slots
+// that are not filled (and for ID/X/Y/Z, which aren't results).
 struct FieldVisualizationData
 {
     int numCubes = 0;
@@ -36,6 +37,12 @@ struct FieldVisualizationData
     std::array<float, YIELD_STATUS + 1>              componentMax{};
 
     double macroStrain[6] = {0};   // pipeline tensor strain (exx,eyy,ezz,exy,eyz,exz) -- drives the affine deformed view
+
+    // Periodic displacement fluctuation u~ at the voxel corners (voxel edges; index of the low corner of voxel
+    // (x, y, z) = denseIndex(x, y, z), wrapping at numCubes): the deformed view adds macroStrain . x to it. Empty
+    // when the field has no displacement (FFT files written before it was stored): the view then shows
+    // macroStrain . x alone. A field read from HDF5 averages it from the centre displacements.
+    std::vector<std::array<float, 3>> cornerFluct;
 
     int denseIndex(int x, int y, int z) const { return (z * numCubes + y) * numCubes + x; }
 };
@@ -226,6 +233,18 @@ inline std::shared_ptr<FieldVisualizationData> buildFieldFromResults(
         field->componentMax[comp] = std::max(field->componentMax[comp], val);
     };
 
+    // Displacement columns: FFT files written before the displacement was integrated from the strain field
+    // hold zeros there, so they count only when some row has a value.
+    static const int dispComp[3] = {UX, UY, UZ};
+    bool hasDisp = false;
+    for (const auto& row : results) {
+        if (UZ < (int)row.size() && (row[UX] != 0.0f || row[UY] != 0.0f || row[UZ] != 0.0f)) { hasDisp = true; break; }
+    }
+    if (hasDisp) {
+        for (int c : dispComp) initComp(c);
+        initComp(USUM);
+    }
+
     for (size_t rowIdx = 0; rowIdx < results.size(); ++rowIdx) {
         const auto& row = results[rowIdx];
         int ix = 0, iy = 0, iz = 0;
@@ -252,6 +271,10 @@ inline std::shared_ptr<FieldVisualizationData> buildFieldFromResults(
             const double s[6] = {row[SX], row[SY], row[SZ], row[SXY], row[SYZ], row[SXZ]};
             setVal(SEQV, denseIdx, float(vonMisesPipeline(s)));
         }
+        if (hasDisp && UZ < (int)row.size()) {
+            for (int c : dispComp) setVal(c, denseIdx, row[c]);
+            setVal(USUM, denseIdx, std::sqrt(row[UX] * row[UX] + row[UY] * row[UY] + row[UZ] * row[UZ]));
+        }
         if (EpsEQV < (int)row.size()) {
             setVal(EpsEQV, denseIdx, row[EpsEQV]);
         } else if (EpsXZ < (int)row.size()) {
@@ -264,6 +287,33 @@ inline std::shared_ptr<FieldVisualizationData> buildFieldFromResults(
         for (size_t i = 0; i < std::min<size_t>(6, eps_load.size()); ++i) {
             field->macroStrain[i] = eps_load[i];
         }
+    }
+
+    // Corner fluctuation for the deformed view, from the centre displacements: u~ = u - E . x at the voxel
+    // centres, the corner (x, y, z) the mean of the 8 centres around it (periodic).
+    if (hasDisp && results.size() == denseN) {
+        const double* e = field->macroStrain;   // pipeline tensor strain: xx yy zz xy yz xz
+        const double E[3][3] = {{e[0], e[3], e[5]}, {e[3], e[1], e[4]}, {e[5], e[4], e[2]}};
+        std::vector<std::array<float, 3>> fl(denseN);
+        for (int z = 0; z < N; ++z)
+            for (int y = 0; y < N; ++y)
+                for (int x = 0; x < N; ++x) {
+                    const int p = field->denseIndex(x, y, z);
+                    const double c[3] = {x + 0.5, y + 0.5, z + 0.5};
+                    for (int i = 0; i < 3; ++i)
+                        fl[p][i] = float(field->perVoxel[dispComp[i]][p] - (E[i][0] * c[0] + E[i][1] * c[1] + E[i][2] * c[2]));
+                }
+        field->cornerFluct.assign(denseN, {0.0f, 0.0f, 0.0f});
+        for (int z = 0; z < N; ++z)
+            for (int y = 0; y < N; ++y)
+                for (int x = 0; x < N; ++x) {
+                    auto& out = field->cornerFluct[field->denseIndex(x, y, z)];
+                    for (int k = 0; k < 8; ++k) {
+                        const auto& f = fl[field->denseIndex((x - (k & 1) + N) % N, (y - ((k >> 1) & 1) + N) % N,
+                                                             (z - ((k >> 2) & 1) + N) % N)];
+                        for (int i = 0; i < 3; ++i) out[i] += 0.125f * f[i];
+                    }
+                }
     }
 
     return field;
