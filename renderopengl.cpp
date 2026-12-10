@@ -52,7 +52,6 @@
 
 RenderOpenGL::RenderOpenGL()
 {
-    qDebug() << "RenderOpenGL::RenderOpenGL() - START";
     xRot = 0;
     yRot = 0;
     zRot = 0;
@@ -74,32 +73,50 @@ RenderOpenGL::RenderOpenGL()
     m_projection.setToIdentity();
     m_projection.perspective(45.0f, 1.0f, 0.1f, 100.0f);
 
-    qDebug() << "RenderOpenGL::RenderOpenGL() - calling initializeOpenGLFunctions()";
-    initializeOpenGLFunctions();
-
-    qDebug() << "RenderOpenGL::RenderOpenGL() - getting current context";
-    QOpenGLContext *glContext = QOpenGLContext::currentContext();
-    if (!glContext) {
-        qDebug() << "RenderOpenGL: OpenGL context is NULL!";
-    } else {
-        qDebug() << "RenderOpenGL: OpenGL initialized. Context valid:" << glContext->isValid();
-    }
-    qDebug() << "RenderOpenGL::RenderOpenGL() - calling initializeGL()";
-    this->initializeGL();
+    // No GL calls here. The scene graph constructs the renderer from
+    // createRenderer() during its sync step, while Qt Quick has commands of its
+    // own pending (glyph atlas uploads among them) and is not expecting anyone
+    // else to touch the context; GL work there corrupted Qt Quick's state and
+    // now and then a glyph went missing from the UI ("oronoi"). Everything that
+    // needs the context runs in ensureGL(), from render() - which Qt wraps in
+    // beginExternalCommands() / resetOpenGLState() - or from renderOffscreen().
 
     if (debugMode)
         this->createTestScene();
+}
 
-    qDebug() << "RenderOpenGL::RenderOpenGL() - END";
+void RenderOpenGL::ensureGL()
+{
+    if (m_glReady) return;
+    QOpenGLContext *glContext = QOpenGLContext::currentContext();
+    if (!glContext) {
+        qWarning() << "[GL] no current OpenGL context";
+        return;
+    }
+    m_glReady = true;
+    initializeOpenGLFunctions();
+
+    // One line per run: which driver draws the 3D view.
+    static bool reported = false;
+    if (!reported) {
+        reported = true;
+        auto str = [this](GLenum name) {
+            const GLubyte* v = glGetString(name);
+            return v ? QString::fromLatin1(reinterpret_cast<const char*>(v)) : QStringLiteral("?");
+        };
+        qInfo().noquote() << QStringLiteral("[GL] OpenGL %1, %2").arg(str(GL_VERSION), str(GL_RENDERER));
+    }
+    initializeGL();
 }
 
 void RenderOpenGL::render()
 {
     QOpenGLContext *ctx = QOpenGLContext::currentContext();
     if (!ctx) {
-        qDebug() << "RenderOpenGL::render() - No current context!";
+        qWarning() << "[GL] render: no current context";
         return;
     }
+    ensureGL();
     serveCaptureRequest();
     this->paintGL();
     update();
@@ -144,6 +161,7 @@ QImage RenderOpenGL::renderOffscreen(QSize size, CaptureBackground background)
 {
     QOpenGLContext* ctx = QOpenGLContext::currentContext();
     if (!ctx || size.isEmpty()) return QImage();
+    ensureGL();   // a headless renderer has not drawn a frame yet
     QOpenGLFunctions* f = ctx->functions();
 
     // -- Size and sample count the driver can actually give --------------
@@ -234,9 +252,8 @@ QImage RenderOpenGL::renderOffscreen(QSize size, CaptureBackground background)
     if (QOpenGLFramebufferObject* screen = framebufferObject()) screen->bind();
     f->glViewport(0, 0, static_cast<int>(width * m_dpr), static_cast<int>(height * m_dpr));
 
-    qDebug().noquote() << QStringLiteral("[capture] %1 x %2, %3x MSAA, format %4")
-                              .arg(img.width()).arg(img.height()).arg(samples)
-                              .arg(int(img.format()));
+    qInfo().noquote() << QStringLiteral("[capture] %1 x %2, %3x MSAA")
+                             .arg(img.width()).arg(img.height()).arg(samples);
     return img;
 }
 
@@ -258,29 +275,23 @@ void RenderOpenGL::updateVoxelData(std::vector<Voxel>& voxelScene)
 
 RenderOpenGL::~RenderOpenGL()
 {
-    qDebug() << "RenderOpenGL::~RenderOpenGL() - START";
     QOpenGLContext *context = QOpenGLContext::currentContext();
     if (context && context->isValid()) {
-        qDebug() << "RenderOpenGL::~RenderOpenGL() - context is valid";
         QOpenGLExtraFunctions *ef = context->extraFunctions();
         if (shaderProgram) {
-            qDebug() << "RenderOpenGL::~RenderOpenGL() - deleting shaderProgram";
             shaderProgram->release();
             delete shaderProgram;
         }
         if (axisShaderProgram) {
-            qDebug() << "RenderOpenGL::~RenderOpenGL() - deleting axisShaderProgram";
             axisShaderProgram->release();
             delete axisShaderProgram;
         }
         delete lineShaderProgram;
         lineShaderProgram = nullptr;
         if (ef && vaoId) {
-            qDebug() << "RenderOpenGL::~RenderOpenGL() - deleting VAO:" << vaoId;
             ef->glDeleteVertexArrays(1, &vaoId);
         }
-        if (ef) {
-            qDebug() << "RenderOpenGL::~RenderOpenGL() - deleting VBOs";
+        if (ef && vboIds[0]) {
             ef->glDeleteBuffers(3, vboIds);
         }
         if (ef && orientationVAO) {
@@ -298,9 +309,7 @@ RenderOpenGL::~RenderOpenGL()
             ef->glDeleteBuffers(1, &streamMesh.ebo);
         }
     } else {
-        qDebug() << "RenderOpenGL::~RenderOpenGL() - context is not valid";
     }
-    qDebug() << "RenderOpenGL::~RenderOpenGL() - END";
 }
 
 QSize RenderOpenGL::minimumSizeHint() const
@@ -328,9 +337,11 @@ void RenderOpenGL::debugCallback(GLenum source, GLenum type, GLuint id, GLenum s
     Q_UNUSED(length);
     Q_UNUSED(userParam);
 
-    // Ignore driver performance hints (e.g. Qt Quick internal uniform buffer updates)
-    // and low-priority notification messages
-    if (type == GL_DEBUG_TYPE_PERFORMANCE || severity == GL_DEBUG_SEVERITY_NOTIFICATION)
+    // Only errors and medium / high severity reach the log: driver performance
+    // hints (e.g. Qt Quick's own uniform buffer updates), notifications and
+    // low-severity remarks are noise.
+    if (type == GL_DEBUG_TYPE_PERFORMANCE || severity == GL_DEBUG_SEVERITY_NOTIFICATION
+        || severity == GL_DEBUG_SEVERITY_LOW)
         return;
 
     static int num_deprecated_warnings = 0;
@@ -373,28 +384,21 @@ void RenderOpenGL::debugCallback(GLenum source, GLenum type, GLuint id, GLenum s
     default:                             severityStr = "Unknown"; break;
     }
 
-    qDebug().noquote()
-         << "OpenGL Debug Message:"
-        << "\n    Source: " << sourceStr
-        << "\n    Type: " << typeStr
-        << "\n    ID: " << id
-        << "\n    Severity: " << severityStr
-        << "\n    Message: " << message;
+    qWarning().noquote() << QStringLiteral("[GL] %1 %2 (%3, id %4): %5")
+                                .arg(severityStr, typeStr, sourceStr).arg(id)
+                                .arg(QString::fromLatin1(message));
 }
 
 void RenderOpenGL::initializeGL()
 {
-    qDebug() << "RenderOpenGL::initializeGL() - START";
 
-    qDebug() << "RenderOpenGL::initializeGL() - getting functions";
     QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
     QOpenGLExtraFunctions* ef = QOpenGLContext::currentContext()->extraFunctions();
 
     if (!f || !ef) {
-        qDebug() << "RenderOpenGL::initializeGL() - OpenGL functions not available";
+        qWarning() << "[GL] OpenGL functions not available";
         return;
     }
-    qDebug() << "RenderOpenGL::initializeGL() - functions available, setting up GL state";
 
 #ifndef Q_OS_MACOS
     f->glEnable(GL_DEBUG_OUTPUT);
@@ -412,7 +416,6 @@ void RenderOpenGL::initializeGL()
     //f->glEnable(GL_POLYGON_OFFSET_FILL);
     //f->glPolygonOffset(1.0f, 1.0f); // push filled polygons back slightly
 
-    qDebug() << "RenderOpenGL::initializeGL() - creating main shader program";
 
     // Shader sources live in glshaders.hpp so the elastic-surface renderer in
     // the material database window shades identically instead of forking a copy.
@@ -421,60 +424,53 @@ void RenderOpenGL::initializeGL()
     const char* axisVertexShaderSource   = matviz_gl::kAxisVertexShader;
     const char* axisFragmentShaderSource = matviz_gl::kAxisFragmentShader;
 
-    qDebug() << "RenderOpenGL::initializeGL() - creating shader program object";
     shaderProgram = new QOpenGLShaderProgram();
-    qDebug() << "RenderOpenGL::initializeGL() - adding vertex shader";
     if (!shaderProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, vertexShaderSource)) {
-        qDebug() << "Vertex shader compilation failed:" << shaderProgram->log();
+        qWarning() << "[GL] vertex shader compilation failed:" << shaderProgram->log();
         delete shaderProgram;
         shaderProgram = nullptr;
         return;
     }
-    qDebug() << "RenderOpenGL::initializeGL() - adding fragment shader";
     if (!shaderProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, fragmentShaderSource)) {
-        qDebug() << "Fragment shader compilation failed:" << shaderProgram->log();
+        qWarning() << "[GL] fragment shader compilation failed:" << shaderProgram->log();
         delete shaderProgram;
         shaderProgram = nullptr;
         return;
     }
-    qDebug() << "RenderOpenGL::initializeGL() - linking shader program";
     shaderProgram->bindAttributeLocation("aPosition", 0);
     shaderProgram->bindAttributeLocation("aColor", 1);
     shaderProgram->bindAttributeLocation("aNormal", 2);
     shaderProgram->bindAttributeLocation("aAO", 3);
     if (!shaderProgram->link()) {
-        qDebug() << "Shader program linking failed:" << shaderProgram->log();
+        qWarning() << "[GL] shader program linking failed:" << shaderProgram->log();
         delete shaderProgram;
         shaderProgram = nullptr;
         return;
     }
-    qDebug() << "RenderOpenGL::initializeGL() - shader program created successfully";
 
-    qDebug() << "RenderOpenGL::initializeGL() - creating axis shader program";
     axisShaderProgram = new QOpenGLShaderProgram();
     if (!axisShaderProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, axisVertexShaderSource)) {
-        qDebug() << "Axis vertex shader compilation failed:" << axisShaderProgram->log();
+        qWarning() << "[GL] axis vertex shader compilation failed:" << axisShaderProgram->log();
         delete axisShaderProgram;
         axisShaderProgram = nullptr;
     } else if (!axisShaderProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, axisFragmentShaderSource)) {
-        qDebug() << "Axis fragment shader compilation failed:" << axisShaderProgram->log();
+        qWarning() << "[GL] axis fragment shader compilation failed:" << axisShaderProgram->log();
         delete axisShaderProgram;
         axisShaderProgram = nullptr;
     } else {
         axisShaderProgram->bindAttributeLocation("aPosition", 0);
         axisShaderProgram->bindAttributeLocation("aColor", 1);
         if (!axisShaderProgram->link()) {
-            qDebug() << "Axis shader program linking failed:" << axisShaderProgram->log();
+            qWarning() << "[GL] axis shader program linking failed:" << axisShaderProgram->log();
             delete axisShaderProgram;
             axisShaderProgram = nullptr;
         }
     }
-    qDebug() << "RenderOpenGL::initializeGL() - axis shader program created";
 
     lineShaderProgram = new QOpenGLShaderProgram();
     if (!lineShaderProgram->addShaderFromSourceCode(QOpenGLShader::Vertex, matviz_gl::kLineVertexShader) ||
         !lineShaderProgram->addShaderFromSourceCode(QOpenGLShader::Fragment, matviz_gl::kLineFragmentShader)) {
-        qDebug() << "Line shader compilation failed:" << lineShaderProgram->log();
+        qWarning() << "[GL] line shader compilation failed:" << lineShaderProgram->log();
         delete lineShaderProgram;
         lineShaderProgram = nullptr;
     } else {
@@ -484,24 +480,18 @@ void RenderOpenGL::initializeGL()
         lineShaderProgram->bindAttributeLocation("aSide", 3);
         lineShaderProgram->bindAttributeLocation("aColor", 4);
         if (!lineShaderProgram->link()) {
-            qDebug() << "Line shader linking failed:" << lineShaderProgram->log();
+            qWarning() << "[GL] line shader linking failed:" << lineShaderProgram->log();
             delete lineShaderProgram;
             lineShaderProgram = nullptr;
         }
     }
 
-    qDebug() << "RenderOpenGL::initializeGL() - generating VAO and VBOs";
     ef->glGenVertexArrays(1, &vaoId);
     ef->glGenBuffers(3, vboIds);
-    qDebug() << "RenderOpenGL::initializeGL() - VAO ID:" << vaoId;
 
-    qDebug() << "RenderOpenGL::initializeGL() - calling initializeVBO()";
     initializeVBO();
-    qDebug() << "RenderOpenGL::initializeGL() - END";
 
-    qDebug() << "RenderOpenGL::initializeGL() - calling initOrientationVBO()";
     initOrientationVBO();
-    qDebug() << "RenderOpenGL::initializeGL() - END";
 
 }
 
@@ -531,47 +521,39 @@ void RenderOpenGL::updateProjection()
     m_projection.setToIdentity();
     m_projection.perspective(fov, aspect, nearVal, farVal);
 
-    qDebug() << "updateProjection: distance=" << distance
-             << "near=" << nearVal << "far=" << farVal
-             << "numCubes=" << numCubes;
 }
 
 
 
 void RenderOpenGL::drawAxis()
 {
-    qDebug() << "RenderOpenGL::drawAxis() - START (immediate mode test)";
     float halfNum = static_cast<float>(numCubes) / 2.0f;
     float multNum = 1.15f * static_cast<float>(numCubes);
 
     QOpenGLFunctions *f = QOpenGLContext::currentContext()->functions();
     if (!f) {
-        qDebug() << "RenderOpenGL::drawAxis() - No GL functions";
+        qWarning() << "[GL] drawAxis: no GL functions";
         return;
     }
 
-    qDebug() << "RenderOpenGL::drawAxis() - disabling shader and depth test temporarily";
     if (axisShaderProgram) {
         axisShaderProgram->release();
     }
 
     f->glDisable(GL_DEPTH_TEST);
 
-    qDebug() << "RenderOpenGL::drawAxis() - drawing X axis (red)";
     glColor3f(1.0f, 0.0f, 0.0f);
     glBegin(GL_LINES);
     glVertex3f(-halfNum, -halfNum, -halfNum);
     glVertex3f(multNum, -halfNum, -halfNum);
     glEnd();
 
-    qDebug() << "RenderOpenGL::drawAxis() - drawing Y axis (green)";
     glColor3f(0.0f, 1.0f, 0.0f);
     glBegin(GL_LINES);
     glVertex3f(-halfNum, -halfNum, -halfNum);
     glVertex3f(-halfNum, multNum, -halfNum);
     glEnd();
 
-    qDebug() << "RenderOpenGL::drawAxis() - drawing Z axis (blue)";
     glColor3f(0.0f, 0.0f, 1.0f);
     glBegin(GL_LINES);
     glVertex3f(-halfNum, -halfNum, -halfNum);
@@ -579,7 +561,6 @@ void RenderOpenGL::drawAxis()
     glEnd();
 
     f->glEnable(GL_DEPTH_TEST);
-    qDebug() << "RenderOpenGL::drawAxis() - END (immediate mode test)";
 }
 
 void RenderOpenGL::requestSvgExport(const QString& path)
@@ -1015,17 +996,15 @@ void RenderOpenGL::updateVBO()
 {
     QOpenGLExtraFunctions *ef = QOpenGLContext::currentContext()->extraFunctions();
     if (!ef || vaoId == 0) {
-        qDebug() << "updateVBO() - failed: ef=" << (ef != nullptr) << " vaoId=" << vaoId;
+        qWarning() << "[GL] updateVBO failed: ef=" << (ef != nullptr) << " vaoId=" << vaoId;
         return;
     }
 
-    qDebug() << "updateVBO() - updating" << voxelScene.size() << "vertices, VAO:" << vaoId;
     ef->glBindVertexArray(vaoId);
     ef->glBindBuffer(GL_ARRAY_BUFFER, vboIds[0]);
     ef->glBufferData(GL_ARRAY_BUFFER, voxelScene.size() * sizeof(Voxel), voxelScene.data(), GL_STATIC_DRAW);
     ef->glBindBuffer(GL_ARRAY_BUFFER, 0);
     ef->glBindVertexArray(0);
-    qDebug() << "updateVBO() - completed";
 }
 
 void RenderOpenGL::paintGL()
@@ -1224,13 +1203,9 @@ void RenderOpenGL::resizeGL(int width, int height)
 {
     this->width  = width;
     this->height = height;
-
-    QOpenGLContext *ctx = QOpenGLContext::currentContext();
-    if (ctx)
-    {
-        ctx->functions()->glViewport(0, 0, width, height);
-    }
-
+    // No glViewport here: this is called from the GUI thread and from
+    // createRenderer(), outside Qt Quick's frame. QQuickFramebufferObject sets
+    // the viewport to the FBO before every render(), renderOffscreen() its own.
     updateProjection();  // replaces the old inline projection code
 }
 
@@ -1370,7 +1345,6 @@ void RenderOpenGL::drawThickLines(const std::vector<float>& verts, const std::ve
 void RenderOpenGL::toggleDebugMode()
 {
     debugMode = (debugMode + 1) % 4;
-    qDebug() << "RenderOpenGL::toggleDebugMode() - New debug mode:" << debugMode << "(0=lighting, 1=colors, 2=normals, 3=testcube)";
     if (debugMode)
         this->createTestScene();
     else
@@ -1381,14 +1355,12 @@ void RenderOpenGL::toggleDebugMode()
 void RenderOpenGL::toggleFaceCulling()
 {
     enableFaceCulling = !enableFaceCulling;
-    qDebug() << "RenderOpenGL::toggleFaceCulling() - Face culling:" << (enableFaceCulling ? "enabled" : "disabled");
     update();
 }
 
 void RenderOpenGL::toggleDepthTest()
 {
     enableDepthTest = !enableDepthTest;
-    qDebug() << "RenderOpenGL::toggleDepthTest() - Depth test:" << (enableDepthTest ? "enabled" : "disabled");
     update();
 }
 
@@ -1446,8 +1418,6 @@ void RenderOpenGL::createTestScene()
         }
     }
 
-    qDebug() << "createTestScene() - created" << voxelScene.size() << "vertices (" 
-             << (voxelScene.size() / 4) << " quads)";
     isVBOupdateRequired = true;
     update();
 }

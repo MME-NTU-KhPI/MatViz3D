@@ -133,6 +133,8 @@ public:
 protected:
 
     void initializeGL();
+    void ensureGL();        // initializeGL() once, on the first frame with a context
+    bool m_glReady = false;
     void paintGL();
     void drawAxis();
     void drawAxisWithMVP(const QMatrix4x4& mvp);
@@ -169,7 +171,7 @@ protected:
     float m_dpr = 1.0f;  // device pixel ratio
 protected:
 
-    GLuint vboIds[3];
+    GLuint vboIds[3] = {0, 0, 0};   // 0 until ensureGL(): the destructor deletes them
     GLuint vaoId = 0;
     QOpenGLShaderProgram* shaderProgram = nullptr;
     QOpenGLShaderProgram* axisShaderProgram = nullptr;

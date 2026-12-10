@@ -142,7 +142,7 @@ QImage OpenGLWidgetQML::renderHeadless(QSize pixelSize, RenderOpenGL::CaptureBac
         img = r->renderImage(pixelSize, background);
     }
     ctx->doneCurrent();
-    qDebug().noquote() << QStringLiteral("[capture] headless render %1 x %2").arg(img.width()).arg(img.height());
+    qInfo().noquote() << QStringLiteral("[capture] headless %1 x %2").arg(img.width()).arg(img.height());
     return img;
 }
 
@@ -613,7 +613,6 @@ void OpenGLWidgetQML::setDistanceFactor(int factor)
     }
     factor = qMax(0, factor);
     distanceFactor = log(factor/10.0 + 1) * numCubes; // 5.0 - is a sensetivity factor. log - inroduce soft sizing
-    qDebug() << "distanceFactor = " << distanceFactor;
     calculateScene();
     update();
 }
@@ -1284,9 +1283,6 @@ void OpenGLWidgetQML::onStreamlinesFinished()
     // Back on the main thread, which is the only place the renderer may be
     // touched.
     m_streamCount = job.mesh.lineCount;
-    qDebug() << "streamlines:" << job.mesh.lineCount << "lines,"
-             << job.mesh.stationCount << "stations, stride" << job.mesh.strideUsed
-             << "verts" << job.mesh.verts.size();
 
     m_render->updateStreamlineMesh(std::move(job.mesh.verts), std::move(job.mesh.indices));
     update();
@@ -1787,9 +1783,7 @@ int32_t*** OpenGLWidgetQML::getVoxels()
 
 void OpenGLWidgetQML::toggleDebugMode()
 {
-    qDebug() << "OpenGLWidgetQML::toggleDebugMode() - Called from QML";
     if (m_render) {
-        qDebug() << "OpenGLWidgetQML::toggleDebugMode() - Calling renderer method";
         m_render->toggleDebugMode();
         update();
     } else {
@@ -1799,7 +1793,6 @@ void OpenGLWidgetQML::toggleDebugMode()
 
 void OpenGLWidgetQML::toggleFaceCulling()
 {
-    qDebug() << "OpenGLWidgetQML::toggleFaceCulling() - Called from QML";
     if (m_render) {
         m_render->toggleFaceCulling();
         update();
@@ -1810,7 +1803,6 @@ void OpenGLWidgetQML::toggleFaceCulling()
 
 void OpenGLWidgetQML::toggleDepthTest()
 {
-    qDebug() << "OpenGLWidgetQML::toggleDepthTest() - Called from QML";
     if (m_render) {
         m_render->toggleDepthTest();
         update();
@@ -1835,7 +1827,6 @@ void OpenGLWidgetQML::explodedValueChanged(double value)
         // Push updated glyph positions so they track their grains.
         m_render->updateOrientationData(orientationVerts, orientationColors, orientationNormals);
         scheduleGlyphRebuild();   // tensor glyphs travel with their grain too
-        qDebug() << "Exploded View Value Changed";
     } else {
         qWarning() << "OpenGLWidgetQML::explodedValueChanged() - ERROR: m_render is null!";
     }
@@ -1860,7 +1851,6 @@ void OpenGLWidgetQML::setGrainOrientations(
 
 void OpenGLWidgetQML::setShowOrientations(bool show)
 {
-    qDebug() << "setShowOrientations(); show = " << show;
     showOrientations = show;
     if (m_render) {
         // Re-upload orientation data whenever the switch is turned on.
