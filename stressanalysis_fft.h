@@ -50,7 +50,7 @@ public:
     double C11, C12, C44;
     double fft_tol      = 1e-5;
     double fft_void_eta = 1e-4;   // void phase stiffness / solid C11
-    QString fft_discretization = "continuous";   // continuous | rotated (Willot)
+    QString fft_discretization = "auto";   // auto (rotated for a cell with pores) | continuous | rotated (Willot)
     int    fft_max_iter = 1000;
     // "auto" | "basic" | "cg" -- see FFTSolverSession::Scheme. Read from
     // Parameters::fft_scheme at construction (CLI --fft_scheme).
@@ -60,6 +60,14 @@ public:
     int    num_samples = 300;   // final load cases in phase 2.0
     int    num_calib   = 150;   // calibration load cases in phase 1.5
     double strain_val  = 1e-04; // strain amplitude for all load cases
+
+    // Solve the load cases on the graphics card when there is one (fft_gpu_solver.h; Parameters::fft_gpu, CLI
+    // --fft_gpu). onBackend is called from the solving thread as soon as the backend is known, and again when the
+    // GPU fails and the CPU takes over: (GPU name or empty, why the CPU is used or empty). lastDevice /
+    // lastCpuReason hold the same after a solve.
+    bool use_gpu = true;
+    std::function<void(const QString& device, const QString& cpuReason)> onBackend;
+    QString lastDevice, lastCpuReason;
 
 private:
     HillCriterion m_hill;

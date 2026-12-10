@@ -29,23 +29,28 @@ Without the files the program still builds and runs: the tab says the model is m
 
 **Solve and compare** computes the stiffness of the generated cell with the settings the dataset was solved with (six unit loads, conjugate gradients, Willot's rotated scheme, tolerance 1e-5, void 1e-4 and a second pass with void 1e-6 when the solid carries less than 98.5 % of the strain energy) and puts it next to the request.
 
-- With **Python 3.9+, NumPy and PyTorch** that sees a GPU (NVIDIA `cuda`, Apple Silicon `mps`, Intel `xpu`), the program runs `gpu_stiffness.py` as a separate process: seconds per cell.
-- Without them it solves with the same scheme in C++ on the CPU: minutes per cell (`--np` sets the threads).
+- On a **GPU with OpenCL** - NVIDIA, AMD and Intel cards on Windows and Linux (the GPU driver installs OpenCL), Apple's GPUs on macOS - it solves in the program itself (`fft_gpu_solver.cpp`, `opencl_runtime.cpp`): seconds per cell. Nothing extra is needed to build or run the program: the OpenCL library is opened when the first solve starts, and a computer without one simply solves on the CPU.
+- Without a GPU, or when the GPU solve fails, it solves with the same scheme on the CPU: minutes per cell (`--np` sets the threads).
 
-The program looks for the interpreter in `MATVIZ_GPU_PYTHON`, then in `/opt/anaconda3`, `~/anaconda3`, `~/miniconda3`, `~/miniforge3`, Homebrew, `/usr/local` and `python3` on `PATH`, and for the script in `MATVIZ_GPU_SCRIPT`, next to the executable, in the bundle and in the source tree. `MATVIZ_GPU_SOLVER=0` forces the CPU. On **Windows** none of these paths exist, so set the interpreter explicitly and restart the program:
+`MATVIZ_GPU_SOLVER=0` forces the CPU, `MATVIZ_GPU_DEVICE=<part of the name>` picks one of several GPUs (by default a card with its own memory before an integrated one), `MATVIZ_OPENCL_LIBRARY=<file>` names the OpenCL library. The log line `[Neural] no GPU solver (...)` says why the CPU was used.
 
-```bat
-setx MATVIZ_GPU_PYTHON "C:\Users\<name>\AppData\Local\Programs\Python\Python312\python.exe"
+The GPU computes in single precision (Apple's GPUs have no double precision); the true residual and the projection of every correction onto compatible strain fields are computed in double precision on the CPU (iterative refinement, see the header of `fft_gpu_solver.h`). Checked on an M1 Max against the stored answers of dataset v1 (16 cells of 64³, the GPU shared with a training run): void 1e-4 (12 cells) Young's moduli within 0.0003 % (worst cell), 5.6 s per cell (median) against 81 s in the dataset; void 1e-6 (4 cells) within 0.012 %, 16 s against 258 s. To repeat it:
+
+```bash
+clang++ -O2 -std=c++17 -I. tools/neural/gpu_solver_check.cpp fft_gpu_solver.cpp opencl_runtime.cpp -o gpu_solver_check \
+    -Xpreprocessor -fopenmp -I/opt/homebrew/opt/libomp/include -L/opt/homebrew/opt/libomp/lib -lomp
+python3 tools/neural/check_gpu_solver.py --bin ./gpu_solver_check --ids 050818 098870 146459
 ```
 
-To check the solver on a computer before relying on it, run `stiffness_check.py` (self-test, dataset cells, GPU against CPU): see [STIFFNESS_CHECK.md](STIFFNESS_CHECK.md).
+A stand-alone check of a cell's stiffness in PyTorch, without the program, is `stiffness_check.py`: see [STIFFNESS_CHECK.md](STIFFNESS_CHECK.md).
 
 ## Files of this folder
 
 | File | Use |
 |---|---|
-| `gpu_stiffness.py` | the GPU solver the program calls (also importable) |
-| `stiffness_check.py`, `STIFFNESS_CHECK.md` | stand-alone check of that solver on any computer |
+| `gpu_solver_check.cpp`, `check_gpu_solver.py` | the program's GPU solver against stored answers of dataset v1 |
+| `gpu_stiffness.py` | the same scheme in PyTorch (the program's GPU solver until it moved to C++); used by `stiffness_check.py` |
+| `stiffness_check.py`, `STIFFNESS_CHECK.md` | stand-alone check of a cell's stiffness in PyTorch on any computer |
 | `export_cell_decoder.py` | training checkpoint → `models/cell_decoder.bin` (rebuild the program afterwards: the decoder is built in) |
 | `export_cell_diffusion.py` | training checkpoint → `models/cell_diffusion.bin` |
 | `export_cell_predictor.py` | training checkpoint → `models/cell_predictor.bin` |
@@ -54,10 +59,22 @@ To check the solver on a computer before relying on it, run `stiffness_check.py`
 ## After a new training run
 
 ```bash
-python3 tools/neural/export_cell_diffusion.py --cellgen <training folder> --run dif6 --ckpt gen_step005000.pt \
+python3 tools/neural/export_cell_diffusion.py --cellgen <training folder> --run dif9 --ckpt gen_step003500.pt \
         --note "what was measured on the cells of this model" --reference
-python3 tools/neural/export_cell_predictor.py --cellgen <training folder> --run pred1 --ckpt best.pt --reference
+python3 tools/neural/export_cell_predictor.py --cellgen <training folder> --run pred6 --ckpt best.pt --reference
 ```
+
+The three files have to come from one autoencoder: the diffusion network writes its code, the built-in decoder reads it and the
+predictor file carries its encoder. A new autoencoder therefore means all three exports, the decoder first (and a rebuild,
+the decoder is built in):
+
+```bash
+python3 tools/neural/export_cell_decoder.py --cellgen <training folder> --run ae2 --data data2 --reference
+```
+
+The diffusion and predictor files name their autoencoder (`ae2`); the program compares it with the decoder and refuses a
+mismatched pair. A network trained with the symmetry of the cell in its request (runs dif7 and later) is written as
+`MVCELLF3`: the Neural tab then shows the choice of the symmetry and builds a cell asked to be cubic or mirrored exactly so.
 
 `--reference` prints the numbers the C++ tests compare with (`tests/test_celldiffusion.cpp`, `tests/test_cellpredictor.cpp`); add them to the test when the architecture or the run changes. A new run of the same architecture needs no code change and no rebuild: the program reads the file when the first cell is generated. To compare the C++ sampler with PyTorch on one request:
 
@@ -66,7 +83,7 @@ clang++ -O2 -std=c++17 -I. tools/neural/diffusion_check.cpp celldiffusion.cpp ce
         -DMATVIZ_USE_ACCELERATE -framework Accelerate -Xpreprocessor -fopenmp \
         -I/opt/homebrew/opt/libomp/include -L/opt/homebrew/opt/libomp/lib -lomp
 ./diffusion_check models/cell_diffusion.bin models/cell_decoder.bin out
-python3 tools/neural/check_cell_diffusion.py out --cellgen <training folder> --run dif6 --ckpt gen_step005000.pt
+python3 tools/neural/check_cell_diffusion.py out --cellgen <training folder> --run dif9 --ckpt gen_step003500.pt
 ```
 
 Expected: one pass within ~1e-5, the code after 50 steps within ~1e-4, the decoded cell differing in at most a few of 262 144 voxels (rounding order of the sums).

@@ -70,6 +70,7 @@ class NeuralGeneratorController : public QObject
     Q_PROPERTY(QString     diffusionInfo    READ diffusionInfo    CONSTANT)
     Q_PROPERTY(QString     diffusionNote    READ diffusionNote    CONSTANT)
     Q_PROPERTY(QString     diffusionMissing READ diffusionMissing CONSTANT)
+    Q_PROPERTY(bool        symmetry         READ symmetry         CONSTANT)
     Q_PROPERTY(bool        predictor        READ predictor        CONSTANT)
     Q_PROPERTY(QString     predictorInfo    READ predictorInfo    CONSTANT)
     Q_PROPERTY(QString     predictorNote    READ predictorNote    CONSTANT)
@@ -83,6 +84,7 @@ class NeuralGeneratorController : public QObject
     Q_PROPERTY(QVariantMap solveInfo        READ solveInfo        NOTIFY comparisonChanged)
     Q_PROPERTY(bool        solving          READ solving          NOTIFY solvingChanged)
     Q_PROPERTY(QString     solveProgress    READ solveProgress    NOTIFY solveProgressChanged)
+    Q_PROPERTY(QString     cpuAlert         READ cpuAlert         NOTIFY cpuAlertChanged)
 
 public:
     explicit NeuralGeneratorController(QObject* parent = nullptr);
@@ -93,6 +95,8 @@ public:
     QString modelInfo() const;
     /// The diffusion weights were found: the code is written from the targets, not drawn at random.
     bool diffusion() const   { return m_useDiffusion; }
+    /// The diffusion network takes the symmetry of the cell as a part of the request (runs dif7 - dif9): the form shows its choice.
+    bool symmetry() const    { return m_useDiffusion && m_diffusion.takesSymmetry(); }
     /// "dif2 step 30000 · 23 484 868 weights · 50 steps"
     QString diffusionInfo() const;
     /// What was measured on the cells of this model (written into the weights file at export).
@@ -154,6 +158,13 @@ public:
     bool solving() const     { return m_solving; }
     /// "load 3 of 6 · iteration 142 · error 3.2e-04 · 42 s" while solving.
     QString solveProgress() const { return m_solveProgress; }
+    /**
+     * Why the last solve did not run on the GPU, in words for the tab ("no OpenCL
+     * library ...", "the GPU solve failed: ..."); empty while it runs or ran on
+     * the GPU, and before any solve. Set as soon as compare() falls back to the
+     * CPU, so the tab can say it before the minutes of the CPU solve.
+     */
+    QString cpuAlert() const { return m_cpuAlert; }
 
     /**
      * Makes one cell in a worker thread and shows it. `condition`: material
@@ -199,10 +210,12 @@ signals:
     void comparisonChanged();
     void solvingChanged();
     void solveProgressChanged();
+    void cpuAlertChanged();
     /// A solve started by compare() is over, whatever it gave.
     void compareFinished();
 
 private:
+    void setCpuAlert(const QString& text);
     struct Result {
         int32_t*** voxels = nullptr;   ///< owned until it becomes Parameters::voxels; null when no cell was made
         int n = 0;
@@ -212,6 +225,7 @@ private:
         int steps = 0;
         size_t solidVoxels = 0, removedVoxels = 0;   ///< solid before the cleaning, and what it cleared
         int removedPieces = 0;
+        int symmetry = -1;             ///< the symmetry level the cell was sampled and decoded with; -1: none was kept
         std::map<std::string, double> predicted;     ///< the predictor's estimate of the cell as shown (moduli in Pa); empty without it
         double predictMs = 0.0;
         QString error;                 ///< why no cell was made (empty when the sampling was stopped by the program closing)
@@ -260,6 +274,7 @@ private:
     bool m_compareNext = false;
     int m_solveThreads = 0;
     QString m_solveProgress;
+    QString m_cpuAlert;
     QVariantList m_comparison;
     QVariantMap m_solveInfo;
 };

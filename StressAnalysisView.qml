@@ -126,6 +126,66 @@ Window {
                 Label { text: qsTr("Solver:"); color: Theme.c("#CFCECE"); font.family: montserrat.name; font.pixelSize: 15 }
                 RadioButton { id: fftRadio;   text: qsTr("FFT");   checked: true; font.family: inter.name }
                 RadioButton { id: ansysRadio; text: qsTr("ANSYS"); font.family: inter.name }
+                CheckBox {
+                    id: gpuBox
+                    visible: fftRadio.checked
+                    enabled: ctrl.gpuAvailable && !ctrl.isRunning
+                    checked: ctrl.fftGpu && ctrl.gpuAvailable
+                    onToggled: ctrl.fftGpu = checked
+                    text: qsTr("GPU")
+                    font.family: inter.name
+                    ToolTip.visible: hovered
+                    ToolTip.text: ctrl.gpuAvailable
+                                  ? qsTr("Solve the FFT load cases on the graphics card (OpenCL). Off: the CPU.")
+                                  : qsTr("No GPU for the FFT solver: %1").arg(ctrl.gpuDevice)
+                }
+            }
+
+            // FFT discretization: Auto = Willot for a cell with pores, Moulinec-Suquet for a dense one.
+            RowLayout {
+                visible: fftRadio.checked
+                spacing: 16
+                Label { text: qsTr("Scheme:"); color: "#CFCECE"; font.family: montserrat.name; font.pixelSize: 15 }
+                ComboBox {
+                    id: discBox
+                    Layout.preferredWidth: 300
+                    enabled: !ctrl.isRunning
+                    readonly property var keys: ["auto", "continuous", "rotated"]
+                    model: [qsTr("Auto (Willot for porous cells)"), qsTr("Continuous (Moulinec-Suquet)"), qsTr("Rotated (Willot)")]
+                    currentIndex: Math.max(0, keys.indexOf(ctrl.fftDiscretization))
+                    onActivated: ctrl.fftDiscretization = keys[currentIndex]
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Green operator discretization. Willot's rotated scheme converges on true pores (lattices, foams); "
+                                       + "the continuous one is the classic choice for dense polycrystals and composites.")
+                }
+            }
+
+            // Where the FFT solve runs: green while / after it runs on the GPU; a red block whenever it goes to the
+            // CPU - the box switched off, no GPU, or the GPU gave up during the run (with the reason).
+            Label {
+                visible: fftRadio.checked && gpuBox.checked && ctrl.solverBackend.length > 0 && ctrl.cpuAlert.length === 0
+                text: qsTr("FFT on the GPU")
+                color: "#81c784"; font.pixelSize: 12; font.family: inter.name
+            }
+            Rectangle {
+                visible: fftRadio.checked && (!gpuBox.checked || ctrl.cpuAlert.length > 0)
+                Layout.fillWidth: true
+                implicitHeight: cpuAlertText.implicitHeight + 16
+                radius: 4
+                color: "#3b1f1f"
+                border.color: "#ef5350"
+                Label {
+                    id: cpuAlertText
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    text: !ctrl.gpuAvailable
+                          ? qsTr("Not on the GPU: no GPU found (%1). The CPU solves it, much slower.").arg(ctrl.gpuDevice)
+                          : !gpuBox.checked
+                            ? qsTr("Not on the GPU: the GPU box is off. The CPU solves it, much slower.")
+                            : qsTr("Not on the GPU: %1. The CPU solves it, much slower.").arg(ctrl.cpuAlert)
+                    color: "#ef5350"; font.bold: true; font.pixelSize: 12; font.family: inter.name
+                    wrapMode: Text.WordWrap
+                }
             }
 
             // ── Mode ─────────────────────────────────────────────────────

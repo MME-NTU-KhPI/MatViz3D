@@ -141,7 +141,11 @@ void TestLattice::testDensityIsHitForEveryFamily()
         const bool shells = (i.family == LatticeFamily::SimpleCubic || i.family == LatticeFamily::BCC ||
                              i.family == LatticeFamily::FCC || i.family == LatticeFamily::Octet ||
                              i.family == LatticeFamily::Honeycomb || i.family == LatticeFamily::Reentrant ||
-                             isPlateFamily(i.family) || isSiteFamily(i.family));
+                             isPlateFamily(i.family) || isSiteFamily(i.family) ||
+                             // the wall-dominated cubic cells: walls along the axes and the
+                             // 48 images of a voxel tie (0.28 and 0.33 here)
+                             i.family == LatticeFamily::PerfPlates || i.family == LatticeFamily::TubeLattice ||
+                             i.family == LatticeFamily::BoxShell);
         // Shell families on 12 voxels per cell reach the density in steps of
         // up to 0.1 (the fields are snapped, so a shell is all in or all out
         // and the level lands on the nearer shell): one shell of slack.
@@ -1419,7 +1423,8 @@ void TestLattice::testNewSurfacesAndForms()
     const size_t walls = cellforms::segments(cellforms::Kind::GlassSponge, kn).size();
     kn.c = 0.8;
     QVERIFY(cellforms::segments(cellforms::Kind::GlassSponge, kn).size() > walls);
-    for (int k = 0; k < 12; ++k) QVERIFY(cellforms::knobLabel(static_cast<cellforms::Kind>(k), 0) != nullptr);
+    for (int k = 0; k < 15; ++k) QVERIFY(cellforms::knobLabel(static_cast<cellforms::Kind>(k), 0) != nullptr);
+    QCOMPARE(formIndex(LatticeFamily::BoxShell), static_cast<int>(cellforms::Kind::BoxShell));
 
     Parameters* p = Parameters::instance();
     const int N = 48;
@@ -1432,7 +1437,8 @@ void TestLattice::testNewSurfacesAndForms()
         { "glass_sponge", 0.15 }, { "chiral_twist", 0.15 }, { "woven", 0.30 }, { "bouligand", 0.30 },
         { "diamond_ball_stick", 0.20 }, { "reentrant_3d", 0.15 }, { "radiolarian", 0.18 },
         { "trabecular_bone", 0.30 }, { "wood", 0.35 }, { "cuttlebone", 0.35 }, { "turing", 0.35 },
-        { "hierarchical_gyroid", 0.25 } };
+        { "hierarchical_gyroid", 0.25 },
+        { "perf_plates", 0.33 }, { "tube_lattice", 0.33 }, { "box_shell", 0.33 } };
     for (const Case& c : cases) {
         p->setLatticeFamily(QString::fromLatin1(c.key));
         p->setRelativeDensity(c.rho);
@@ -1450,6 +1456,21 @@ void TestLattice::testNewSurfacesAndForms()
         QVERIFY2(Parameters::printability.connected_directions == 3, c.key);
         LatticeFamily f;
         QVERIFY(parseLatticeFamily(QString::fromLatin1(c.key), f));
+        if (f == LatticeFamily::PerfPlates || f == LatticeFamily::TubeLattice || f == LatticeFamily::BoxShell) {
+            // The wall-dominated cells have the full cubic symmetry voxel for voxel:
+            // the three mirror planes and the swaps of two axes.
+            const std::vector<int32_t> v = L.flat();
+            auto at = [&](int x, int y, int z) { return v[(size_t(x) * N + y) * N + z] != 0; };
+            long long off = 0;
+            for (int x = 0; x < N; ++x)
+                for (int y = 0; y < N; ++y)
+                    for (int z = 0; z < N; ++z) {
+                        const bool s0 = at(x, y, z);
+                        off += (s0 != at(N - 1 - x, y, z)) + (s0 != at(x, N - 1 - y, z)) + (s0 != at(x, y, N - 1 - z))
+                             + (s0 != at(y, x, z)) + (s0 != at(x, z, y));
+                    }
+            QVERIFY2(off == 0, qPrintable(QString("%1: %2 voxels break the cubic symmetry").arg(c.key).arg(off)));
+        }
         if (!isRandomFamily(f) || f == LatticeFamily::Turing) continue;
         // Seeded forms: the same seed rebuilds the cell, another one draws another.
         const std::vector<int32_t> first = L.flat();

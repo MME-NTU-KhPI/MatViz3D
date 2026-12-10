@@ -5,6 +5,7 @@
 #include <QString>
 #include <QVariantList>
 #include <QFutureWatcher>
+#include <functional>
 #include <vector>
 #include "stressresult.h"
 
@@ -26,6 +27,16 @@ class StressAnalysisController : public QObject
     Q_PROPERTY(double       resultError      READ resultError      NOTIFY resultChanged)
 
     Q_PROPERTY(QString lastErrorMessage READ lastErrorMessage NOTIFY errorChanged)
+
+    // FFT on the GPU: the box (Parameters::fft_gpu), the GPU found (or why there is none), and for the running /
+    // last FFT solve the GPU it runs on (empty = CPU) and why the CPU solves it (the red alert; empty on the GPU).
+    Q_PROPERTY(bool    fftGpu        READ fftGpu        WRITE setFftGpu NOTIFY backendChanged)
+    // FFT discretization (Parameters::fft_discretization): auto | continuous | rotated
+    Q_PROPERTY(QString fftDiscretization READ fftDiscretization WRITE setFftDiscretization NOTIFY backendChanged)
+    Q_PROPERTY(QString gpuDevice     READ gpuDevice     CONSTANT)
+    Q_PROPERTY(bool    gpuAvailable  READ gpuAvailable  CONSTANT)
+    Q_PROPERTY(QString solverBackend READ solverBackend NOTIFY backendChanged)
+    Q_PROPERTY(QString cpuAlert      READ cpuAlert      NOTIFY backendChanged)
 
     Q_PROPERTY(int    numSamples READ numSamples WRITE setNumSamples NOTIFY numSamplesChanged)
     Q_PROPERTY(int    numCalib   READ numCalib   WRITE setNumCalib   NOTIFY numCalibChanged)
@@ -76,6 +87,15 @@ public:
     Q_INVOKABLE bool loadFromHDF5(const QString& filePath);
     Q_INVOKABLE void openHDF5File();
     Q_INVOKABLE void clearResult();
+
+    bool    fftGpu() const;
+    void    setFftGpu(bool on);
+    QString fftDiscretization() const;
+    void    setFftDiscretization(const QString& d);
+    QString gpuDevice() const;
+    bool    gpuAvailable() const;
+    QString solverBackend() const { return m_solverBackend; }
+    QString cpuAlert() const { return m_cpuAlert; }
     void updateFromWrapper(const std::shared_ptr<ansysWrapper>& wr);
     void updateFromFFT(const std::shared_ptr<FieldVisualizationData>& field, const std::vector<float>& avg, double vonMises);
 
@@ -141,10 +161,15 @@ signals:
     void showFieldChanged();
     void stiffnessChanged();
     void convergenceChanged();
+    void backendChanged();
 
 private:
     void setRunning(bool running);
     void setError(const QString& message);
+    // device: the GPU an FFT solve runs on (empty = CPU); why: the reason it runs on the CPU. Main thread only.
+    void setBackend(const QString& device, const QString& why);
+    // The callback a worker's StressAnalysisFFT reports its backend through (queued to the main thread).
+    std::function<void(const QString&, const QString&)> backendReporter();
     // Pushes m_lastResult's field into the 3D view and picks a default
     // component/deformed-scale. Called after a successful runSingleShot().
     void pushResultToView();
@@ -188,6 +213,8 @@ private:
     QString                          m_pendingDatasetFilename;
 
     QString m_lastErrorMessage;
+    QString m_solverBackend;
+    QString m_cpuAlert;
 
     int    m_numSamples = 300;
     int    m_numCalib   = 150;

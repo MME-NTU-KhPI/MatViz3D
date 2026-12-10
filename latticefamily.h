@@ -52,7 +52,10 @@ enum class LatticeFamily {
     // Bio-inspired and architected forms (cellforms.h), shaped by form_a/b/c:
     // segment tables (glass sponge ... re-entrant 3D) and fields (radiolarian ...).
     GlassSponge, ChiralTwist, Woven, Bouligand, DiamondBallStick, Reentrant3D,
-    Radiolarian, TrabecularBone, Wood, Cuttlebone, Turing, HierarchicalGyroid
+    Radiolarian, TrabecularBone, Wood, Cuttlebone, Turing, HierarchicalGyroid,
+    // Wall-dominated cubic cells (cellforms.h, field forms): the walls run along the
+    // axes of the cell as in plate_sc, with freedom of shape.
+    PerfPlates, TubeLattice, BoxShell
 };
 
 struct LatticeFamilyInfo {
@@ -120,6 +123,9 @@ inline const std::vector<LatticeFamilyInfo>& latticeFamilies()
         { LatticeFamily::Cuttlebone,       "cuttlebone",         "Cuttlebone (septa + wavy walls)", false },
         { LatticeFamily::Turing,           "turing",             "Turing pattern (Gray-Scott)",     true  },
         { LatticeFamily::HierarchicalGyroid, "hierarchical_gyroid", "Hierarchical gyroid",         false },
+        { LatticeFamily::PerfPlates,       "perf_plates",        "Perforated plates (windows)",    false },
+        { LatticeFamily::TubeLattice,      "tube_lattice",       "Tube lattice (hollow tubes)",    false },
+        { LatticeFamily::BoxShell,         "box_shell",          "Box shell (sphere to cube)",     false },
     };
     return t;
 }
@@ -163,6 +169,7 @@ inline bool isFormFamily(LatticeFamily f)
         case LatticeFamily::Bouligand: case LatticeFamily::DiamondBallStick: case LatticeFamily::Reentrant3D:
         case LatticeFamily::Radiolarian: case LatticeFamily::TrabecularBone: case LatticeFamily::Wood:
         case LatticeFamily::Cuttlebone: case LatticeFamily::Turing: case LatticeFamily::HierarchicalGyroid:
+        case LatticeFamily::PerfPlates: case LatticeFamily::TubeLattice: case LatticeFamily::BoxShell:
             return true;
         default:
             return false;
@@ -202,7 +209,7 @@ inline bool isRandomFamily(LatticeFamily f)
         case LatticeFamily::NoiseSheet: case LatticeFamily::NoiseSkeletal:
         case LatticeFamily::CubicAssembly: case LatticeFamily::FoamRandom: case LatticeFamily::Mycelium:
         case LatticeFamily::TrabecularBone: case LatticeFamily::Wood: case LatticeFamily::Cuttlebone:
-        case LatticeFamily::Turing:
+        case LatticeFamily::Turing: case LatticeFamily::PerfPlates:
             return true;
         default:
             return false;

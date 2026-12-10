@@ -453,6 +453,39 @@ std::vector<Issue> check(const std::map<std::string, double>& targets, const Mat
         }
     }
 
+    // ── Cubic symmetry of the cell against targets that differ between the axes ──
+    // A cell unchanged by the 48 operations of the cube has, with an isotropic solid, a cubic stiffness: one E, one G
+    // and one nu for the three axes. With a solid that differs across the printed layers (z) only x and y stay equal.
+    if (form.symmetry == 3) {
+        const bool isotropicSolid = std::abs(material.aniso - 1.0) < 1e-6;
+        struct Pair { const char* a; const char* b; };
+        const std::vector<Pair> equal = isotropicSolid
+            ? std::vector<Pair>{ { "Ex", "Ey" }, { "Ex", "Ez" }, { "Ey", "Ez" }, { "Gxy", "Gyz" }, { "Gxy", "Gxz" }, { "Gyz", "Gxz" },
+                                 { "nuXy", "nuXz" }, { "nuXy", "nuYz" }, { "nuXz", "nuYz" } }
+            : std::vector<Pair>{ { "Ex", "Ey" }, { "Gyz", "Gxz" }, { "nuXz", "nuYz" } };
+        const std::vector<std::string> ones = isotropicSolid ? std::vector<std::string>{ "EzEx", "EyEx", "EzEy", "GxzGxy", "GyzGxy", "GyzGxz" }
+                                                             : std::vector<std::string>{ "EyEx", "GyzGxz" };
+        std::vector<std::string> off, keys;
+        auto name = [&](const std::string& k) {
+            if (std::find(keys.begin(), keys.end(), k) != keys.end()) return;
+            keys.push_back(k);
+            off.push_back(label(k) + " " + withUnit(k, at(k)));
+        };
+        for (const Pair& p : equal) {
+            if (!has(p.a) || !has(p.b)) continue;
+            const bool poisson = p.a[0] == 'n';
+            if (poisson ? std::abs(at(p.a) - at(p.b)) > 0.02 : (at(p.a) > 0.0 && at(p.b) > 0.0 && differ(at(p.a), at(p.b), 0.03))) { name(p.a); name(p.b); }
+        }
+        for (const std::string& k : ones)
+            if (has(k) && at(k) > 0.0 && differ(at(k), 1.0, 0.03) && sameReported.count(k) == 0) name(k);
+        if (!off.empty())
+            add(keys, std::string("A cell with cubic symmetry ") + (isotropicSolid
+                          ? "has the same E, G and ν along the three axes"
+                          : "of a solid that differs across the printed layers keeps x and y equal (E x = E y, G xz = G yz, ν xz = ν yz)")
+                          + ", but " + join(off, ", ") + " " + (off.size() > 1 ? "are" : "is")
+                          + " asked. Make these targets equal (a ratio of the axes: 1), or ask for another symmetry of the cell.");
+    }
+
     // ── Bounds of any shape (Voigt) and of an isotropic cell (Hashin-Shtrikman) ──
     std::set<std::string> boundedByHs;
     if (iso && rhoGiven && material.aniso <= 1.0 + 1e-9) {

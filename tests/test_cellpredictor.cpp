@@ -44,13 +44,40 @@ std::vector<float> patternCode(const CellPredictor& p)
     return x;
 }
 
-// What PyTorch returns for the weights of run pred1, step 14 000 (export_cell_predictor.py --reference).
-const float kCellScores[24] = { -0.052080f, 0.756728f, 0.869411f, 0.580728f, 1.106047f, 0.651532f, -0.576037f, -0.539939f,
-                                0.130762f, 0.589285f, 0.837909f, 1.346690f, 1.348131f, 0.173735f, 0.475205f, 0.148076f,
-                                0.152884f, 0.952743f, 1.213303f, -0.093299f, 0.040817f, 0.504616f, 0.192370f, 0.906558f };
-const float kPatternScores[24] = { -1.627690f, -4.867162f, -3.561207f, -2.894949f, -3.799808f, -2.317131f, 1.841682f, 0.046935f,
-                                   -1.087496f, -3.692518f, -3.167688f, -2.745718f, -5.459402f, 3.440823f, 0.307187f, 1.997019f,
-                                   1.104616f, -1.489377f, -3.654605f, 3.058352f, 3.466674f, -3.851171f, -2.995006f, -2.303265f };
+// What PyTorch returns (export_cell_predictor.py --reference) for the weights of run pred6, step 14 000 on the encoder of
+// autoencoder ae2 (the file since 2026-11-21) and of run pred1, step 14 000 on the encoder of ae1 (the file before).
+struct Reference {
+    double codeMean, codeRms;
+    float codeProbes[8];        // at (0,0,0,0) (1,1,2,3) (2,15,0,7) (3,8,8,8) (0,5,11,2) (3,15,15,15) (1,0,9,14) (2,7,3,12)
+    float cell[24], pattern[24];
+    std::map<std::string, double> units;
+};
+const Reference kPred6 = {
+    -0.117897, 1.039841,
+    { 0.335306f, 0.140020f, 1.394633f, -1.423441f, 0.454862f, -0.676305f, 0.675170f, 0.412305f },
+    { -0.054849f, 0.885512f, 0.856316f, 0.486215f, 1.117133f, 0.539554f, -0.898986f, -0.701675f, 0.008160f, 0.605420f, 0.745889f, 1.359257f,
+      1.580401f, 0.525309f, 0.329694f, -0.060953f, 0.098466f, 1.198889f, 1.536662f, 0.249209f, 0.336976f, 0.400338f, 0.058904f, 0.950102f },
+    { -2.098870f, -4.019148f, -1.509907f, -3.516935f, -2.932236f, -2.017497f, -1.550556f, -1.550237f, -2.148184f, -2.742792f, -2.948855f, 0.919373f,
+      -3.226820f, 3.839811f, -1.152168f, 3.819019f, 2.885801f, 1.143025f, -2.433923f, 3.209777f, 3.699804f, -3.282456f, -4.344722f, -1.213031f },
+    { { "Ex", 1.86507e8 }, { "Ey", 5.21833e8 }, { "Ez", 4.60788e8 }, { "Gxy", 1.18472e8 }, { "Emean", 3.55282e8 }, { "K", 1.89337e8 },
+      { "EzEx", 2.47103 }, { "zener", 0.994973 }, { "nuXy", 0.140388 }, { "AU", 1.91293 }, { "density", 0.489474 } } };
+const Reference kPred1 = {
+    0.027508, 1.096348,
+    { 0.999322f, 0.817759f, -1.152861f, 1.710610f, 0.204642f, -1.211197f, -0.994237f, -0.707081f },
+    { -0.052080f, 0.756728f, 0.869411f, 0.580728f, 1.106047f, 0.651532f, -0.576037f, -0.539939f, 0.130762f, 0.589285f, 0.837909f, 1.346690f,
+      1.348131f, 0.173735f, 0.475205f, 0.148076f, 0.152884f, 0.952743f, 1.213303f, -0.093299f, 0.040817f, 0.504616f, 0.192370f, 0.906558f },
+    { -1.627690f, -4.867162f, -3.561207f, -2.894949f, -3.799808f, -2.317131f, 1.841682f, 0.046935f, -1.087496f, -3.692518f, -3.167688f, -2.745718f,
+      -5.459402f, 3.440823f, 0.307187f, 1.997019f, 1.104616f, -1.489377f, -3.654605f, 3.058352f, 3.466674f, -3.851171f, -2.995006f, -2.303265f },
+    { { "Ex", 1.94832e8 }, { "Ey", 4.55687e8 }, { "Ez", 4.6219e8 }, { "Gxy", 1.32327e8 }, { "Emean", 3.53146e8 }, { "K", 2.17968e8 },
+      { "EzEx", 2.38052 }, { "zener", 1.07313 }, { "nuXy", 0.186724 }, { "AU", 1.20376 }, { "density", 0.485501 } } };
+// The numbers of the file under test; null for another run.
+const Reference* referenceOf(const CellPredictor& net)
+{
+    return net.name() == "pred6 step 14000" ? &kPred6 : net.name() == "pred1 step 14000" ? &kPred1 : nullptr;
+}
+#define NEED_REFERENCE() \
+    const Reference* ref = referenceOf(m_net); \
+    do { if (!ref) QSKIP("the reference numbers are those of pred6 step 14000 and pred1 step 14000"); } while (false)
 
 } // namespace
 
@@ -80,6 +107,8 @@ void TestCellPredictor::testLoadReadsTheHeader()
     QVERIFY(m_net.weightCount() > 1000000);
     QVERIFY(QString::fromStdString(m_net.name()).startsWith(QStringLiteral("pred")));
     QVERIFY(!m_net.note().empty());
+    // The encoder is the one of the autoencoder the diffusion network writes for: named since the second file format.
+    QVERIFY(m_net.autoencoder().empty() || m_net.autoencoder() == "ae2");
 }
 
 void TestCellPredictor::testEncoderMatchesPyTorch()
@@ -93,11 +122,13 @@ void TestCellPredictor::testEncoderMatchesPyTorch()
     QCOMPARE(code.size(), m_net.codeLength());
     double sum = 0.0, sq = 0.0;
     for (float v : code) { sum += v; sq += double(v) * v; }
-    QVERIFY(std::fabs(sum / double(code.size()) - 0.027508) < 1e-4);
-    QVERIFY(std::fabs(std::sqrt(sq / double(code.size())) - 1.096348) < 1e-4);
+    NEED_REFERENCE();
+    QVERIFY(std::fabs(sum / double(code.size()) - ref->codeMean) < 1e-4);
+    QVERIFY(std::fabs(std::sqrt(sq / double(code.size())) - ref->codeRms) < 1e-4);
+    const float* w = ref->codeProbes;
     const struct { int c, i, j, k; float value; } probes[] = {
-        { 0, 0, 0, 0, 0.999322f }, { 1, 1, 2, 3, 0.817759f }, { 2, 15, 0, 7, -1.152861f }, { 3, 8, 8, 8, 1.710610f },
-        { 0, 5, 11, 2, 0.204642f }, { 3, 15, 15, 15, -1.211197f }, { 1, 0, 9, 14, -0.994237f }, { 2, 7, 3, 12, -0.707081f } };
+        { 0, 0, 0, 0, w[0] }, { 1, 1, 2, 3, w[1] }, { 2, 15, 0, 7, w[2] }, { 3, 8, 8, 8, w[3] },
+        { 0, 5, 11, 2, w[4] }, { 3, 15, 15, 15, w[5] }, { 1, 0, 9, 14, w[6] }, { 2, 7, 3, 12, w[7] } };
     const int n = m_net.codeSize();
     for (const auto& p : probes) {
         const float mine = code[((size_t(p.c) * n + p.i) * n + p.j) * n + p.k];
@@ -111,15 +142,14 @@ void TestCellPredictor::testPropertiesMatchPyTorch()
     const std::vector<uint8_t> cell = referenceCell(m_net.cellSize());
     const std::vector<float> z = m_net.scaled(m_net.encode(cell), 0, 0.38, 1.0);
     QCOMPARE(z.size(), size_t(24));
+    NEED_REFERENCE();
     for (size_t j = 0; j < z.size(); ++j)
-        QVERIFY2(std::fabs(z[j] - kCellScores[j]) < 2e-3f, qPrintable(QString("%1: %2, PyTorch %3").arg(QString::fromStdString(m_net.targets()[j].key)).arg(z[j]).arg(kCellScores[j])));
+        QVERIFY2(std::fabs(z[j] - ref->cell[j]) < 2e-3f, qPrintable(QString("%1: %2, PyTorch %3").arg(QString::fromStdString(m_net.targets()[j].key)).arg(z[j]).arg(ref->cell[j])));
 
     // In the units of the dataset for a material of 2 GPa: moduli in Pa, ratios and the density as they are.
     const std::map<std::string, double> p = m_net.predict(cell, 2.0, 0.38, 1.0);
     QCOMPARE(p.size(), size_t(24));
-    const std::map<std::string, double> expected = { { "Ex", 1.94832e8 }, { "Ey", 4.55687e8 }, { "Ez", 4.6219e8 }, { "Gxy", 1.32327e8 },
-                                                     { "Emean", 3.53146e8 }, { "K", 2.17968e8 }, { "EzEx", 2.38052 }, { "zener", 1.07313 },
-                                                     { "nuXy", 0.186724 }, { "AU", 1.20376 }, { "density", 0.485501 } };
+    const std::map<std::string, double>& expected = ref->units;
     for (const auto& item : expected) {
         QVERIFY2(p.count(item.first) == 1, item.first.c_str());
         QVERIFY2(std::fabs(p.at(item.first) / item.second - 1.0) < 3e-3, qPrintable(QString("%1: %2, PyTorch %3").arg(QString::fromStdString(item.first)).arg(p.at(item.first)).arg(item.second)));
@@ -137,8 +167,9 @@ void TestCellPredictor::testNoisedCodeMatchesPyTorch()
     NEED_WEIGHTS();
     const std::vector<float> z = m_net.scaled(patternCode(m_net), 500, 0.33, 0.8);
     QCOMPARE(z.size(), size_t(24));
+    NEED_REFERENCE();
     for (size_t j = 0; j < z.size(); ++j)
-        QVERIFY2(std::fabs(z[j] - kPatternScores[j]) < 2e-3f, qPrintable(QString("%1: %2, PyTorch %3").arg(QString::fromStdString(m_net.targets()[j].key)).arg(z[j]).arg(kPatternScores[j])));
+        QVERIFY2(std::fabs(z[j] - ref->pattern[j]) < 2e-3f, qPrintable(QString("%1: %2, PyTorch %3").arg(QString::fromStdString(m_net.targets()[j].key)).arg(z[j]).arg(ref->pattern[j])));
     // The level and the material are inputs: another level or another material is another answer.
     const std::vector<float> clean = m_net.scaled(patternCode(m_net), 0, 0.33, 0.8), other = m_net.scaled(patternCode(m_net), 500, 0.42, 0.8);
     double dLevel = 0.0, dMaterial = 0.0;

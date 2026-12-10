@@ -19,7 +19,7 @@ CONFIG -= app_bundle
 TARGET = solver_compare
 
 win32 { LIBS += -lopengl32 }
-unix:!macos { LIBS += -lGL }
+unix:!macos { LIBS += -lGL -ldl }   # -ldl: the GPU solver opens the OpenCL library at run time
 macos { LIBS += -framework OpenGL }
 
 QMAKE_CXXFLAGS += -fopenmp
@@ -80,6 +80,8 @@ SOURCES += \
         ../stressanalysis.cpp \
         ../stressanalysis_fft.cpp \
         ../stressanalysiscontroller.cpp \
+        ../fft_gpu_solver.cpp \
+        ../opencl_runtime.cpp \
         ../voronoi.cpp
 
 HEADERS += \
@@ -92,7 +94,7 @@ HEADERS += \
     ../parameters.h ../paramfield.h ../parent_algorithm.h ../polycrystall.h ../probability_algorithm.h \
     ../renderopengl.h ../schemacontroller.h \
     ../statisticscontroller.h ../stressanalysis.h ../stressanalysis_fft.h ../stressanalysiscontroller.h \
-    ../phasematerial.h ../stressresult.h ../voronoi.h
+    ../phasematerial.h ../stressresult.h ../voronoi.h ../fft_gpu_solver.h ../opencl_runtime.h
 
 # qml.qrc is intentionally omitted: this is a console tool, no QML engine is
 # started. If your build complains about missing QML type registrations, add

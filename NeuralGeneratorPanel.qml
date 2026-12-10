@@ -58,6 +58,22 @@ Item {
 
     // Target values survive switching between one value for all directions and per-axis ones.
     property bool sameInAllDirections: true
+    // The symmetry asked of the cell, for a network that takes it (ctrl.symmetry): 3 cubic, 1 three mirror planes,
+    // 0 none, -1 not given. A cubic cell of an isotropic solid has equal axes, which is what the default form asks.
+    // Loose pieces above this share of the solid (%) mean the network drew the cell in separate pieces: the result is
+    // shown as a failed draw, not as a printable cell.
+    readonly property real brokenPct: 2.0
+    property int symmetryLevel: 3
+    readonly property var symmetryChoices: [
+        { level: 3,  label: qsTr("cubic") },
+        { level: 1,  label: qsTr("three mirror planes") },
+        { level: 0,  label: qsTr("none") },
+        { level: -1, label: qsTr("not given") }
+    ]
+    function symmetryName(level) {
+        for (const c of panel.symmetryChoices) if (c.level === level) return c.label;
+        return "";
+    }
     property var targets: ({
         E:    { on: true,  v: 300 }, G:    { on: false, v: 100 }, nu:   { on: false, v: 0.3 },
         K:    { on: false, v: 300 }, nuMin: { on: false, v: 0.0 },
@@ -80,7 +96,7 @@ Item {
     // Targets that cannot hold together (ctrl.checkRequest: physical bounds of the material and numbers that
     // contradict each other; no data). Recomputed on every change of the form, microseconds.
     readonly property var issues: {
-        formRevision; targetsRevision; panel.sameInAllDirections; matE.value; matNu.value; matR.value;
+        formRevision; targetsRevision; panel.sameInAllDirections; panel.symmetryLevel; matE.value; matNu.value; matR.value;
         return ctrl.checkRequest(condition());
     }
     // The keys of the request the conflicts name, for the labels of the form.
@@ -231,6 +247,7 @@ Item {
             clean: cleanBox.checked
         };
         if (panel.targets.rho.on) c.density = panel.targets.rho.v;
+        if (panel.ctrl.symmetry) c.symmetry = panel.symmetryLevel;
         return c;
     }
     // seed > 0: that starting noise; 0: the last one again when "same noise again" is ticked, else a new one.
@@ -434,6 +451,36 @@ Item {
                         onToggled: panel.sameInAllDirections = checked
                     }
                 }
+                // The symmetry of the cell: a part of the request of a network trained with it (runs dif7 - dif9).
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: panel.ctrl.symmetry
+                    spacing: 6
+                    Item { Layout.preferredWidth: 30 }
+                    RowLabel {
+                        Layout.preferredWidth: 84
+                        text: qsTr("symmetry")
+                    }
+                    ComboBox {
+                        id: symmetryBox
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 28
+                        topInset: 0
+                        bottomInset: 0
+                        font.family: panel.fontSans
+                        font.pixelSize: 12
+                        model: panel.symmetryChoices
+                        textRole: "label"
+                        valueRole: "level"
+                        Component.onCompleted: currentIndex = indexOfValue(panel.symmetryLevel)
+                        onActivated: panel.symmetryLevel = currentValue
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 400
+                        ToolTip.text: qsTr("The symmetry the cell is asked to have. Cubic: unchanged by the mirrors and the swaps of the three axes, so x, y and z are equal; "
+                                           + "three mirror planes: unchanged by the mirrors only, the axes may differ; none: no symmetry; not given: the network decides. "
+                                           + "A cell asked to be cubic or mirrored is built exactly symmetric")
+                    }
+                }
                 Repeater {
                     model: panel.sameInAllDirections ? panel.isoRows : panel.axisRows
                     delegate: TargetRow {}
@@ -550,9 +597,17 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
-                    text: !panel.hasReport ? "" : panel.report.ok ? qsTr("Printable")
-                                                                   : qsTr("Not printable: ") + panel.report.verdict
-                    color: panel.hasReport && panel.report.ok ? panel.accent : panel.warn
+                    // A cell the network drew in separate pieces is not what was asked: clearing the loose ones takes
+                    // their solid away, so the density and the stiffness of what is left fall short. Crumbs do not count.
+                    readonly property bool broken: panel.hasReport && panel.report.diffusion === true
+                                                   && panel.report.removed_pct !== undefined && panel.report.removed_pct >= panel.brokenPct
+                    text: !panel.hasReport ? ""
+                          : broken ? qsTr("The network drew this cell in separate pieces: %1 % of the solid was loose and has been removed, "
+                                          + "so the density and the stiffness of what is left fall short of the request. Generate again. ")
+                                         .arg(panel.report.removed_pct.toFixed(1))
+                                     + (panel.report.ok ? qsTr("What is left is printable.") : qsTr("What is left is not printable: ") + panel.report.verdict)
+                          : panel.report.ok ? qsTr("Printable") : qsTr("Not printable: ") + panel.report.verdict
+                    color: panel.hasReport && panel.report.ok && !broken ? panel.accent : panel.warn
                     font.family: panel.fontSans
                     font.pixelSize: 12
                 }
@@ -728,6 +783,13 @@ Item {
                                             + qsTr(" (%1 % of the solid)").arg(panel.report.removed_pct.toFixed(2))
                 }
                 Note {
+                    // The cell was sampled and decoded under the operations of the asked symmetry: it has it exactly.
+                    readonly property bool shown: panel.hasReport && panel.report.diffusion && panel.report.symmetry !== undefined
+                                                  && panel.report.symmetry >= 1
+                    visible: shown
+                    text: !shown ? "" : qsTr("symmetry of the cell: ") + panel.symmetryName(panel.report.symmetry)
+                }
+                Note {
                     text: !panel.hasReport ? ""
                           : qsTr("thin walls ") + panel.report.thin_pct.toFixed(1) + " %"
                             + qsTr(" · mean wall ") + panel.report.wall_mm.toFixed(2) + " mm"
@@ -779,6 +841,32 @@ Item {
                 color: panel.danger
             }
         }
+        // The solve is not on the GPU: said as soon as the controller falls back to the CPU, and kept with the result.
+        Rectangle {
+            visible: panel.ctrl.cpuAlert !== ""
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            implicitHeight: cpuAlertColumn.implicitHeight + 12
+            radius: 6
+            color: Qt.rgba(panel.danger.r, panel.danger.g, panel.danger.b, 0.12)
+            border.color: panel.danger
+            border.width: 1
+            ColumnLayout {
+                id: cpuAlertColumn
+                anchors.fill: parent
+                anchors.margins: 6
+                spacing: 2
+                Caption {
+                    Layout.topMargin: 0
+                    text: qsTr("Not on the GPU")
+                    color: panel.danger
+                }
+                Note {
+                    text: panel.ctrl.cpuAlert
+                    color: panel.danger
+                }
+            }
+        }
         // While the cell is being solved: where the solver is, and the way out.
         RowLayout {
             visible: panel.ctrl.solving
@@ -827,7 +915,7 @@ Item {
                 ToolTip.visible: hovered
                 ToolTip.delay: 400
                 ToolTip.text: qsTr("Solves this cell with the FFT solver the way the cells of the dataset were solved (six loads, the material "
-                                   + "set above) and puts what it has next to what was asked. Takes minutes; it can be stopped.")
+                                   + "set above) and puts what it has next to what was asked. Seconds on the GPU, minutes on the CPU; it can be stopped.")
             }
         }
     }

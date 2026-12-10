@@ -6,6 +6,7 @@
 #include "hdf5wrapper.h"
 #include "ansyswrapper.h"   // tensor_components enum (SX..SXZ, SEQV) -- shares layout with fftsa::ResCol
 #include "fft_solver_session.hpp"
+#include "fft_gpu_solver.h"
 #include "openglwidgetqml.h"
 #include "hdf5projectcontroller.h"
 #include <QDebug>
@@ -120,6 +121,62 @@ void StressAnalysisController::setError(const QString& message)
     m_lastErrorMessage = message;
     qWarning() << "[StressAnalysisController]" << message;
     emit errorChanged();
+}
+
+bool StressAnalysisController::fftGpu() const
+{
+    return Parameters::fft_gpu;
+}
+
+void StressAnalysisController::setFftGpu(bool on)
+{
+    if (Parameters::fft_gpu == on) return;
+    Parameters::instance()->setFftGpu(on);
+    // the last solve's backend no longer says where the next one runs
+    m_solverBackend.clear();
+    m_cpuAlert.clear();
+    emit backendChanged();
+}
+
+QString StressAnalysisController::fftDiscretization() const
+{
+    return Parameters::fft_discretization;
+}
+
+void StressAnalysisController::setFftDiscretization(const QString& d)
+{
+    if (Parameters::fft_discretization == d) return;
+    Parameters::instance()->setFftDiscretization(d);
+    m_solverBackend.clear();
+    m_cpuAlert.clear();
+    emit backendChanged();
+}
+
+// Looks the GPU up once (fftgpu::device() opens the OpenCL library the first time it is asked).
+QString StressAnalysisController::gpuDevice() const
+{
+    const fftgpu::Device d = fftgpu::device();
+    return d.available ? QString::fromStdString(d.name) : QString::fromStdString(d.reason);
+}
+
+bool StressAnalysisController::gpuAvailable() const
+{
+    return fftgpu::device().available;
+}
+
+void StressAnalysisController::setBackend(const QString& device, const QString& why)
+{
+    if (m_solverBackend == device && m_cpuAlert == why) return;
+    m_solverBackend = device;
+    m_cpuAlert = why;
+    emit backendChanged();
+}
+
+std::function<void(const QString&, const QString&)> StressAnalysisController::backendReporter()
+{
+    return [this](const QString& device, const QString& why) {
+        QMetaObject::invokeMethod(this, [this, device, why]() { setBackend(device, why); }, Qt::QueuedConnection);
+    };
 }
 
 void StressAnalysisController::setNumSamples(int value)
@@ -342,9 +399,11 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
     std::copy(std::begin(m_lastEps), std::end(m_lastEps), e.begin());
 
     resetConvergence(!ansys, 1);
+    setBackend(QString(), QString());
     setRunning(true);
+    const auto reportBackend = backendReporter();
 
-    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, e]() {
+    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, e, reportBackend]() {
         if (ansys)
             return StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, e.data());
 
@@ -353,7 +412,9 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
                 appendConvergencePoint(0, iter, err);
             }, Qt::QueuedConnection);
         };
-        return StressAnalysisFFT().solveSingleLoadCase(numCubes, numPoints, voxels, e.data(), onIter);
+        StressAnalysisFFT sa;
+        sa.onBackend = reportBackend;
+        return sa.solveSingleLoadCase(numCubes, numPoints, voxels, e.data(), onIter);
     });
     m_singleShotWatcher.setFuture(future);
 }
@@ -433,9 +494,11 @@ void StressAnalysisController::runDataset(const QString& solver)
 
     m_pendingDatasetFilename = Parameters::filename.length() ? Parameters::filename : "current_ls.hdf5";
 
+    setBackend(QString(), QString());
     setRunning(true);
+    const auto reportBackend = backendReporter();
 
-    QFuture<void> future = QtConcurrent::run([ansys, numCubes, numPoints, voxels, numSamples, numCalib, strainVal]() {
+    QFuture<void> future = QtConcurrent::run([ansys, numCubes, numPoints, voxels, numSamples, numCalib, strainVal, reportBackend]() {
         if (ansys) {
             StressAnalysis sa;
             sa.num_samples = numSamples;
@@ -444,6 +507,7 @@ void StressAnalysisController::runDataset(const QString& solver)
             sa.estimateStressWithANSYS(numCubes, numPoints, voxels);
         } else {
             StressAnalysisFFT sa;
+            sa.onBackend   = reportBackend;
             sa.num_samples = numSamples;
             sa.num_calib   = numCalib;
             sa.strain_val  = strainVal;
@@ -497,9 +561,11 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
     const double strainVal = m_strainVal;
 
     resetConvergence(!ansys, 6);
+    setBackend(QString(), QString());
     setRunning(true);
+    const auto reportBackend = backendReporter();
 
-    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, strainVal]() {
+    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, strainVal, reportBackend]() {
         if (ansys)
             return StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels, strainVal);
 
@@ -508,7 +574,9 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
                 appendConvergencePoint(loadIdx, iter, err);
             }, Qt::QueuedConnection);
         };
-        return StressAnalysisFFT().computeStiffnessMatrix(numCubes, numPoints, voxels, onIter);
+        StressAnalysisFFT sa;
+        sa.onBackend = reportBackend;
+        return sa.computeStiffnessMatrix(numCubes, numPoints, voxels, onIter);
     });
     m_stiffnessWatcher.setFuture(future);
 }

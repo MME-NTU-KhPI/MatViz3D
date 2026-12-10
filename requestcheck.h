@@ -38,7 +38,8 @@
  *    (E max / min, G max / min) below a ratio of the axes, or nu min above an
  *    axis Poisson's ratio; a cell asked to be isotropic with ratios other than 1
  *    or with G other than E / (2 (1 + nu)); the bulk modulus or the Zener ratio
- *    other than what the asked E, G, nu make.
+ *    other than what the asked E, G, nu make; a cubic symmetry asked of the cell
+ *    with axis values (or ratios of the axes) that such a cell cannot have.
  *
  * Keys and units are those of the tab's request (PropertySelectorController::search):
  * moduli Ex ... Gmean and K in MPa, the ratios as plain numbers, the Poisson's
@@ -72,6 +73,10 @@ struct Form {
     /// "Same in all directions": E, G and nu were given once for every direction (sent as three equal axis
     /// values), so a ratio target that asks for unequal axes, or E max / min, G max / min above 1, contradicts it.
     bool sameInAllDirections = false;
+    /// The symmetry asked of the cell: 3 cubic, 1 three mirror planes, 0 none, -1 not given. A cubic cell of an
+    /// isotropic solid has the same E, G and nu along the three axes; of a solid printed weaker or stiffer across the
+    /// layers (z) it keeps x and y equal. Targets that differ where the symmetry makes them equal contradict it.
+    int symmetry = -1;
 };
 
 /// Every conflict of the asked targets with each other and with the material. Empty: none found.

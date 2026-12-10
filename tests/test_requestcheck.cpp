@@ -194,6 +194,51 @@ void TestRequestCheck::testSameInAllDirections()
     QVERIFY2(issues.size() == 1 && names(issues[0], "GxzGxy") && countWith(issues, "gives G one value") == 1, describe(issues).constData());
 }
 
+void TestRequestCheck::testCubicSymmetryOfTheCell()
+{
+    reqcheck::Form cubic, mirrors, none;
+    cubic.symmetry = 3;
+    mirrors.symmetry = 1;
+    none.symmetry = 0;
+    const reqcheck::Material iso{ 2.0, 0.38, 1.0 }, layered{ 2.0, 0.38, 0.8 };
+    // Equal axes: nothing to say, whatever the symmetry.
+    Targets t;
+    three(t, kE, 200.0);
+    t["density"] = 0.40;
+    for (const reqcheck::Form& f : { cubic, mirrors, none }) {
+        const std::vector<reqcheck::Issue> issues = reqcheck::check(t, iso, f);
+        QVERIFY2(issues.empty(), describe(issues).constData());
+    }
+    // E z twice E x: a cubic cell of an isotropic solid cannot have it; a mirrored one, or one without a symmetry, can.
+    t["Ez"] = 400.0;
+    std::vector<reqcheck::Issue> issues = reqcheck::check(t, iso, cubic);
+    QVERIFY2(countWith(issues, "A cell with cubic symmetry has the same E, G and ν along the three axes") == 1, describe(issues).constData());
+    QVERIFY2(issues.size() == 1, describe(issues).constData());
+    QVERIFY(names(issues[0], "Ex") && names(issues[0], "Ey") && names(issues[0], "Ez"));
+    QVERIFY2(reqcheck::check(t, iso, mirrors).empty(), describe(reqcheck::check(t, iso, mirrors)).constData());
+    QVERIFY2(reqcheck::check(t, iso, none).empty(), describe(reqcheck::check(t, iso, none)).constData());
+    QVERIFY2(reqcheck::check(t, iso).empty(), describe(reqcheck::check(t, iso)).constData());   // the symmetry not given
+    // The same request with a solid weaker across the layers: z may differ, x and y may not.
+    issues = reqcheck::check(t, layered, cubic);
+    QVERIFY2(countWith(issues, "cubic symmetry") == 0, describe(issues).constData());
+    t["Ey"] = 300.0;
+    issues = reqcheck::check(t, layered, cubic);
+    QVERIFY2(countWith(issues, "keeps x and y equal") == 1, describe(issues).constData());
+    // A ratio of the axes other than 1 alone, and Poisson's ratios that differ.
+    Targets r;
+    r["EzEx"] = 1.5;
+    issues = reqcheck::check(r, iso, cubic);
+    QVERIFY2(countWith(issues, "cubic symmetry") == 1 && names(issues[0], "EzEx"), describe(issues).constData());
+    QVERIFY2(reqcheck::check(r, layered, cubic).empty(), describe(reqcheck::check(r, layered, cubic)).constData());
+    Targets p;
+    p["nuXy"] = 0.20;
+    p["nuYz"] = 0.35;
+    issues = reqcheck::check(p, iso, cubic);
+    QVERIFY2(countWith(issues, "cubic symmetry") == 1, describe(issues).constData());
+    p["nuYz"] = 0.21;
+    QVERIFY2(countWith(reqcheck::check(p, iso, cubic), "cubic symmetry") == 0, describe(reqcheck::check(p, iso, cubic)).constData());
+}
+
 void TestRequestCheck::testVoigtFollowsTheLayers()
 {
     // A solid half as stiff across the printed layers (along Z).

@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "celldecoder.h"
+#include "cellnet.h"
 
 namespace {
 
@@ -52,7 +53,7 @@ void TestCellDecoder::testLoadReadsTheHeader()
     QCOMPARE(d.cellSize(), 64);
     QCOMPARE(d.threshold(), 0.4375f);
     QCOMPARE(d.weightCount(), size_t(567912));
-    QCOMPARE(QString::fromStdString(d.name()), QStringLiteral("ae1 step 16965"));
+    QCOMPARE(QString::fromStdString(d.name()), QStringLiteral("ae2 step 22065"));
     QCOMPARE(d.codeMean().size(), size_t(4));
     QCOMPARE(d.codeSpread().size(), size_t(4));
     for (float s : d.codeSpread()) QVERIFY(s > 0.1f && s < 5.0f);
@@ -68,23 +69,73 @@ void TestCellDecoder::testMatchesPyTorchOnTheReferenceCode()
 
     // PyTorch on the same code (export_cell_decoder.py --reference): voxel i, j, k and its logit.
     struct Probe { int i, j, k; float logit; };
-    const Probe probes[] = { {0, 0, 0, 6.04368f}, {1, 2, 3, -5.44553f}, {17, 40, 5, -7.45791f}, {31, 31, 31, 5.02556f},
-                             {32, 0, 63, -7.09946f}, {63, 63, 63, 5.02556f}, {10, 50, 30, 1.02976f}, {45, 7, 22, 1.19063f} };
+    // The decoder of autoencoder ae2, step 22 065 (the one the program ships since 2026-11-21).
+    const Probe probes[] = { {0, 0, 0, 3.63118f}, {1, 2, 3, -4.91989f}, {17, 40, 5, -3.75450f}, {31, 31, 31, 5.10476f},
+                             {32, 0, 63, -9.58344f}, {63, 63, 63, 5.10476f}, {10, 50, 30, -2.55998f}, {45, 7, 22, 1.50544f} };
     for (const Probe& p : probes) {
         const float got = logits[(size_t(p.i) * n + p.j) * n + p.k];
         QVERIFY2(std::abs(got - p.logit) < 2e-3f,
                  qPrintable(QString("voxel %1 %2 %3: %4, PyTorch %5").arg(p.i).arg(p.j).arg(p.k).arg(got).arg(p.logit)));
     }
 
-    // 96 820 solid voxels in PyTorch; a voxel sitting on the threshold may fall either way in float.
+    // 103 396 solid voxels in PyTorch; a voxel sitting on the threshold may fall either way in float.
     const std::vector<uint8_t> solid = d.decode(referenceCode(d));
     long count = 0;
     for (uint8_t v : solid) count += v;
-    QVERIFY2(std::labs(count - 96820) <= 3, qPrintable(QString("solid voxels %1, PyTorch 96820").arg(count)));
+    QVERIFY2(std::labs(count - 103396) <= 3, qPrintable(QString("solid voxels %1, PyTorch 103396").arg(count)));
     // decode() is the threshold on the share of solid, sigmoid(logit) >= 0.4375.
     const float cut = std::log(d.threshold() / (1.0f - d.threshold()));
     for (size_t v = 0; v < solid.size(); v += 97)
         QCOMPARE(int(solid[v]), int(logits[v] >= cut));
+}
+
+void TestCellDecoder::testSymmetricDecodingGivesASymmetricCell()
+{
+    // The operations of a symmetry level: 48 for the cube, the 8 sets of mirrors for "three mirror planes", none for 0.
+    QCOMPARE(cellnet::symmetryGroup(3).size(), size_t(48));
+    QCOMPARE(cellnet::symmetryGroup(1).size(), size_t(8));
+    QVERIFY(cellnet::symmetryGroup(0).empty());
+    QVERIFY(cellnet::symmetryGroup(-1).empty());
+    // Orbits on a grid of 16: a corner goes to the 8 corners, a point with three different distances from the
+    // centre to 48 points; under the mirrors alone every point goes to 8.
+    const std::vector<int> cubic = cellnet::orbitSizes(16, cellnet::symmetryGroup(3)), mirrors = cellnet::orbitSizes(16, cellnet::symmetryGroup(1));
+    QCOMPARE(cubic[0], 8);
+    QCOMPARE(cubic[(size_t(0) * 16 + 1) * 16 + 2], 48);
+    QCOMPARE(cubic[(size_t(0) * 16 + 0) * 16 + 5], 24);
+    for (int v : mirrors) QCOMPARE(v, 8);
+    // The mean over the operations is unchanged by a second pass, and keeps the mean of the map.
+    std::vector<float> map(16 * 16 * 16);
+    for (size_t i = 0; i < map.size(); ++i) map[i] = float(std::sin(0.37 * double(i)) + 0.001 * double(i % 97));
+    double before = 0.0;
+    for (float v : map) before += v;
+    cellnet::groupAverage(map, 1, 16, cellnet::symmetryGroup(3));
+    std::vector<float> again = map;
+    cellnet::groupAverage(again, 1, 16, cellnet::symmetryGroup(3));
+    double after = 0.0, moved = 0.0;
+    for (size_t i = 0; i < map.size(); ++i) { after += map[i]; moved = std::max(moved, double(std::abs(again[i] - map[i]))); }
+    QVERIFY(std::abs(after - before) < 1e-2);
+    QVERIFY2(moved < 1e-6, qPrintable(QString("a second average moved a value by %1").arg(moved)));
+    QCOMPARE(map[(size_t(1) * 16 + 2) * 16 + 3], map[(size_t(3) * 16 + 2) * 16 + 1]);      // two axes swapped
+    QVERIFY(std::abs(map[(size_t(1) * 16 + 2) * 16 + 3] - map[(size_t(14) * 16 + 2) * 16 + 12]) < 1e-6f);   // x mirrored, then x and z swapped
+
+    // The decoded cell: with a level its shares of solid are averaged over the operations, so the cell has the
+    // symmetry exactly, whatever the code; without one it is decode().
+    CellDecoder d;
+    QVERIFY(loadShipped(d));
+    const std::vector<float> code = d.randomCode(5, 1.0);
+    QVERIFY(d.decodeSymmetric(code, 0) == d.decode(code));
+    QVERIFY(d.decodeSymmetric(code, -1) == d.decode(code));
+    const int n = d.cellSize();
+    for (int level : { 1, 3 }) {
+        const std::vector<uint8_t> cell = d.decodeSymmetric(code, level);
+        QCOMPARE(cell.size(), size_t(n) * n * n);
+        std::vector<float> shares(cell.begin(), cell.end());
+        cellnet::groupAverage(shares, 1, n, cellnet::symmetryGroup(level));
+        size_t changed = 0, solid = 0;
+        for (size_t i = 0; i < cell.size(); ++i) { changed += std::abs(shares[i] - float(cell[i])) > 1e-6f; solid += cell[i]; }
+        QVERIFY2(changed == 0, qPrintable(QString("level %1: %2 voxels are not on their images").arg(level).arg(changed)));
+        QVERIFY(solid > 0 && solid < cell.size());
+    }
 }
 
 void TestCellDecoder::testShiftedCodeGivesTheShiftedCell()

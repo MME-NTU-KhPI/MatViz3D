@@ -29,11 +29,12 @@ std::vector<float> referenceInput(const CellDiffusion& d)
     return x;
 }
 
-// The request of the reference: a cell of 300 MPa along every axis, density 0.30, in a material of 2 GPa.
+// The request of the reference: a cell of 300 MPa along every axis, density 0.30, in a material of 2 GPa; a network
+// that takes the symmetry of the cell is asked for a cubic one.
 std::vector<float> referenceRequest(const CellDiffusion& d, CellDiffusion::RequestNotes* notes = nullptr)
 {
     return d.request({ { "Ex", 3.0e8 }, { "Ey", 3.0e8 }, { "Ez", 3.0e8 }, { "density", 0.30 }, { "EmaxEmin", 1.5 }, { "nuMin", 0.1 } },
-                     2.0, 0.38, 1.0, notes);
+                     2.0, 0.38, 1.0, notes, d.takesSymmetry() ? 3 : -1);
 }
 
 // "dif4" of "dif4 step 20000": the training run of the weights.
@@ -88,13 +89,16 @@ void TestCellDiffusion::testOpenReadsTheHeader()
     QCOMPARE(m_net.codeSize(), 16);
     QCOMPARE(m_net.codeLength(), size_t(4 * 16 * 16 * 16));
     QCOMPARE(m_net.targets().size(), size_t(24));
-    QCOMPARE(m_net.requestSize(), 50);   // 24 targets, 24 flags "given", 2 numbers of the material
+    // 24 targets, 24 flags "given", 2 numbers of the material; with the symmetry of the cell, its level and flag
+    QCOMPARE(m_net.requestSize(), m_net.takesSymmetry() ? 52 : 50);
+    QVERIFY(!m_net.symmetricSampling() || m_net.takesSymmetry());
+    QVERIFY(m_net.takesSymmetry() ? m_net.autoencoder() == "ae2" : m_net.autoencoder().empty());
     QCOMPARE(m_net.levels(), 1000);
     // The first recipe (dif2) starts at level 980 and has no layers for the tokens of the request; the second
     // (dif3, dif4) starts from pure noise and is asked twice per step when the file carries a guidance.
     QCOMPARE(m_net.startLevel(), m_net.predictsV() ? 999 : 980);
     QCOMPARE(m_net.steps(), 50);
-    QCOMPARE(m_net.weightCount(), m_net.usesTokens() ? size_t(25465160) : size_t(23484868));
+    QCOMPARE(m_net.weightCount(), m_net.takesSymmetry() ? size_t(25466312) : m_net.usesTokens() ? size_t(25465160) : size_t(23484868));
     QCOMPARE(m_net.passesPerStep(), m_net.guidance() != 1.0f ? 2 : 1);
     QVERIFY(m_net.guidance() >= 1.0f);
     QVERIFY(m_net.clamp() > 1.0f);
@@ -142,10 +146,16 @@ void TestCellDiffusion::testRequestIsBuiltAsInTraining()
     // The numbers cellgen's Conditions.request gives for this request (export_cell_diffusion.py --reference);
     // they belong to the table of the dataset the runs dif2 - dif6 were trained on.
     const std::string run = runOf(m_net);
-    if (run != "dif2" && run != "dif3" && run != "dif4" && run != "dif5" && run != "dif6")
-        QSKIP("the reference numbers are those of the runs dif2 - dif6");
-    const std::map<int, double> expected = { { 0, 0.358807 }, { 1, 0.358807 }, { 2, 0.450899 }, { 13, -0.643803 }, { 22, 0.219591 },
-                                             { 23, -1.015125 }, { 48, 0.129461 }, { 49, 1.220474 } };
+    std::map<int, double> expected;
+    if (run == "dif2" || run == "dif3" || run == "dif4" || run == "dif5" || run == "dif6")
+        expected = { { 0, 0.358807 }, { 1, 0.358807 }, { 2, 0.450899 }, { 13, -0.643803 }, { 22, 0.219591 }, { 23, -1.015125 },
+                     { 48, 0.129461 }, { 49, 1.220474 } };
+    else if (run == "dif7" || run == "dif8" || run == "dif9" || run == "dif10")
+        // The table of the second dataset (13 037 cells), and the symmetry: cubic = level 3 = (3 - 1.5) / 1.5, flag 1.
+        expected = { { 0, 0.379572 }, { 1, 0.379572 }, { 2, 0.458905 }, { 13, -0.658657 }, { 22, 0.228207 }, { 23, -0.988940 },
+                     { 48, 0.125986 }, { 49, 1.135944 }, { 50, 1.0 }, { 51, 1.0 } };
+    else
+        QSKIP("the reference numbers are those of the runs dif2 - dif10");
     for (const auto& e : expected)
         QVERIFY2(std::abs(double(req[size_t(e.first)]) - e.second) < 2e-6,
                  qPrintable(QString("request[%1] = %2, expected %3").arg(e.first).arg(req[size_t(e.first)], 0, 'f', 6).arg(e.second, 0, 'f', 6)));
@@ -226,8 +236,20 @@ void TestCellDiffusion::testMatchesPyTorchOnTheReferenceInput()
         wantRms = 0.945706;
         probes = { { 0, 0, 0, 0, 0.256296f }, { 1, 1, 2, 3, -0.901766f }, { 2, 15, 0, 7, -1.331236f }, { 3, 8, 8, 8, 1.199171f },
                    { 0, 5, 11, 2, -0.421643f }, { 3, 15, 15, 15, -0.098989f }, { 1, 0, 9, 14, -0.172676f }, { 2, 7, 3, 12, -1.253155f } };
+    } else if (m_net.name() == "dif9 step 3500") {
+        // The third file: the symmetry of the cell in the request (asked here: cubic), the code of autoencoder ae2.
+        wantMean = -0.123763;
+        wantRms = 0.855727;
+        probes = { { 0, 0, 0, 0, 0.250529f }, { 1, 1, 2, 3, -1.148365f }, { 2, 15, 0, 7, 0.361673f }, { 3, 8, 8, 8, 0.200726f },
+                   { 0, 5, 11, 2, 0.251519f }, { 3, 15, 15, 15, -1.688020f }, { 1, 0, 9, 14, -1.079859f }, { 2, 7, 3, 12, 0.402252f } };
+    } else if (m_net.name() == "dif12 step 6000") {
+        // Same architecture and request as dif9 (symmetry asked: cubic, the code of autoencoder ae2), trained further.
+        wantMean = -0.062691;
+        wantRms = 0.910491;
+        probes = { { 0, 0, 0, 0, 0.650950f }, { 1, 1, 2, 3, -1.185871f }, { 2, 15, 0, 7, 0.375608f }, { 3, 8, 8, 8, 0.157140f },
+                   { 0, 5, 11, 2, 0.545104f }, { 3, 15, 15, 15, -1.658648f }, { 1, 0, 9, 14, -1.175372f }, { 2, 7, 3, 12, 0.080878f } };
     } else {
-        QSKIP("the reference numbers are those of dif2 step 30000, dif4 step 20000 and dif6 step 5000");
+        QSKIP("the reference numbers are those of dif2 step 30000, dif4 step 20000, dif6 step 5000, dif9 step 3500 and dif12 step 6000");
     }
     double sum = 0.0, sq = 0.0;
     for (float v : e) { sum += v; sq += double(v) * v; }
@@ -255,8 +277,20 @@ void TestCellDiffusion::testShortSamplingMatchesPyTorch()
         wantRms = 0.961168;
         probes = { { 0, 0, 0, 0, -0.053372f }, { 1, 1, 2, 3, 1.096515f }, { 2, 15, 0, 7, 0.715726f }, { 3, 8, 8, 8, 0.336829f },
                    { 0, 5, 11, 2, -0.066620f }, { 3, 15, 15, 15, 0.320166f }, { 1, 0, 9, 14, -0.185813f }, { 2, 7, 3, 12, -0.175714f } };
+    } else if (m_net.name() == "dif9 step 3500") {
+        // Symmetric sampling of a cubic request: the reference input averaged over the 48 operations first, the
+        // estimate of the clean code averaged at every step (cellgen diffusion.sample with groups and sym_noise).
+        wantMean = 0.214712;
+        wantRms = 0.698607;
+        probes = { { 0, 0, 0, 0, -0.720624f }, { 1, 1, 2, 3, 0.964593f }, { 2, 15, 0, 7, -1.343188f }, { 3, 8, 8, 8, 1.224348f },
+                   { 0, 5, 11, 2, -0.772843f }, { 3, 15, 15, 15, 1.224348f }, { 1, 0, 9, 14, 0.250453f }, { 2, 7, 3, 12, -0.344600f } };
+    } else if (m_net.name() == "dif12 step 6000") {
+        wantMean = 0.149409;
+        wantRms = 0.861683;
+        probes = { { 0, 0, 0, 0, -1.751774f }, { 1, 1, 2, 3, -0.835951f }, { 2, 15, 0, 7, -1.148134f }, { 3, 8, 8, 8, 1.963948f },
+                   { 0, 5, 11, 2, 0.346747f }, { 3, 15, 15, 15, 1.963948f }, { 1, 0, 9, 14, 1.080305f }, { 2, 7, 3, 12, -0.726352f } };
     } else {
-        QSKIP("the reference numbers are those of dif4 step 20000 and dif6 step 5000");
+        QSKIP("the reference numbers are those of dif4 step 20000, dif6 step 5000, dif9 step 3500 and dif12 step 6000");
     }
     QCOMPARE(m_net.guidance(), 3.0f);
     const std::vector<float> code = m_net.sample(referenceRequest(m_net), referenceInput(m_net), {}, 3);
@@ -268,6 +302,76 @@ void TestCellDiffusion::testShortSamplingMatchesPyTorch()
     QVERIFY2(std::abs(rms - wantRms) < 2e-4, qPrintable(QString("rms %1").arg(rms, 0, 'f', 6)));
     const double worst = worstProbe(m_net, code, probes);
     QVERIFY2(worst < 2e-3, qPrintable(QString("largest difference to PyTorch at the probes %1").arg(worst, 0, 'g', 3)));
+}
+
+void TestCellDiffusion::testSymmetryInTheRequestAndTheSampling()
+{
+    NEED_WEIGHTS();
+    if (!m_net.takesSymmetry()) {
+        // A network without it: the level is ignored, the request keeps its size.
+        QCOMPARE(m_net.request({ { "density", 0.3 } }, 2.0, 0.38, 1.0, nullptr, 3), m_net.request({ { "density", 0.3 } }, 2.0, 0.38, 1.0));
+        QCOMPARE(m_net.symmetryOf(m_net.request({ { "density", 0.3 } }, 2.0, 0.38, 1.0, nullptr, 3)), -1);
+        QSKIP("the weights are those of a network without the symmetry of the cell");
+    }
+    // The level comes back from the request; without one (or with a level that does not exist) none is asked.
+    const size_t at = size_t(m_net.requestSize()) - 2;
+    for (int level : { 0, 1, 3 }) {
+        const std::vector<float> req = m_net.request({ { "density", 0.3 } }, 2.0, 0.38, 1.0, nullptr, level);
+        QCOMPARE(m_net.symmetryOf(req), level);
+        QCOMPARE(req[at + 1], 1.0f);
+        QVERIFY(std::abs(req[at] - float((level - 1.5) / 1.5)) < 1e-6f);
+    }
+    for (int level : { -1, 7 }) {
+        const std::vector<float> req = m_net.request({ { "density", 0.3 } }, 2.0, 0.38, 1.0, nullptr, level);
+        QCOMPARE(m_net.symmetryOf(req), -1);
+        QCOMPARE(req[at], 0.0f);
+        QCOMPARE(req[at + 1], 0.0f);
+    }
+    // The symmetry is a part of the request: the answer of the network changes with it.
+    const std::vector<float> x = referenceInput(m_net);
+    QVERIFY(m_net.predict(x, 500, m_net.request({ { "density", 0.3 } }, 2.0, 0.38, 1.0, nullptr, 3))
+            != m_net.predict(x, 500, m_net.request({ { "density", 0.3 } }, 2.0, 0.38, 1.0, nullptr, 0)));
+
+    // Symmetric starting noise: unchanged by the operations, the spread still about 1, and the mean of every channel
+    // (the shared shift of startNoise) close to what it was: the values around it are rescaled point by point, so
+    // their mean is no longer exactly zero (about 0.1 for the cube, whose 4 096 points make some 100 orbits).
+    const int n = m_net.codeSize(), zc = m_net.codeChannels();
+    const size_t n3 = size_t(n) * n * n;
+    const std::vector<float> noise = m_net.startNoise(3);
+    QVERIFY(m_net.symmetricNoise(noise, 0) == noise);
+    for (int level : { 1, 3 }) {
+        const std::vector<float> sym = m_net.symmetricNoise(noise, level);
+        std::vector<float> again = sym;
+        cellnet::groupAverage(again, zc, n, cellnet::symmetryGroup(level));
+        double moved = 0.0, sq = 0.0;
+        for (size_t i = 0; i < sym.size(); ++i) moved = std::max(moved, double(std::abs(again[i] - sym[i])));
+        QVERIFY2(moved < 1e-5, qPrintable(QString("level %1: the noise moves by %2 under its operations").arg(level).arg(moved)));
+        for (int c = 0; c < zc; ++c) {
+            double a = 0.0, b = 0.0;
+            for (size_t i = 0; i < n3; ++i) { a += noise[size_t(c) * n3 + i]; b += sym[size_t(c) * n3 + i]; sq += double(sym[size_t(c) * n3 + i]) * sym[size_t(c) * n3 + i]; }
+            QVERIFY2(std::abs(a - b) / double(n3) < 0.5, qPrintable(QString("level %1, channel %2: mean %3 -> %4").arg(level).arg(c).arg(a / double(n3)).arg(b / double(n3))));
+        }
+        const double rms = std::sqrt(sq / double(sym.size()));
+        QVERIFY2(rms > 0.8 && rms < 1.3, qPrintable(QString("level %1: spread %2").arg(level).arg(rms)));
+    }
+
+    if (!m_net.symmetricSampling()) QSKIP("the weights were not checked with symmetric sampling");
+    // Two steps from that noise: the code of a cubic request is unchanged by the 48 operations, the code of a
+    // request that asks for no symmetry is not.
+    const std::map<std::string, double> targets = { { "Ex", 3.0e8 }, { "density", 0.30 } };
+    std::vector<float> code = m_net.sample(m_net.request(targets, 2.0, 0.38, 1.0, nullptr, 3), noise, {}, 2);
+    QCOMPARE(code.size(), m_net.codeLength());
+    std::vector<float> averaged = code;
+    cellnet::groupAverage(averaged, zc, n, cellnet::symmetryGroup(3));
+    double moved = 0.0;
+    for (size_t i = 0; i < code.size(); ++i) moved = std::max(moved, double(std::abs(averaged[i] - code[i])));
+    QVERIFY2(moved < 1e-5, qPrintable(QString("the code of a cubic request moves by %1 under the operations of the cube").arg(moved)));
+    code = m_net.sample(m_net.request(targets, 2.0, 0.38, 1.0, nullptr, 0), noise, {}, 2);
+    averaged = code;
+    cellnet::groupAverage(averaged, zc, n, cellnet::symmetryGroup(3));
+    moved = 0.0;
+    for (size_t i = 0; i < code.size(); ++i) moved = std::max(moved, double(std::abs(averaged[i] - code[i])));
+    QVERIFY(moved > 1e-2);
 }
 
 void TestCellDiffusion::testStartNoiseIsReproducible()

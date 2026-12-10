@@ -30,6 +30,7 @@ DEFINES += "MATVIZ_SOURCE_DIR=\\\"$$clean_path($$PWD/..)\\\""
 unix:!macos {
     CONFIG += link_pkgconfig
     PKGCONFIG += hdf5
+    LIBS += -ldl   # the GPU solver opens the OpenCL library at run time (opencl_runtime.cpp)
     exists(/usr/include/hdf5/serial) {
         HDF5_INCLUDEPATH = "/usr/include/hdf5/serial"
         HDF5_LIBPATH = "/usr/lib/x86_64-linux-gnu"
@@ -142,6 +143,8 @@ SOURCES += \
     test_requestcheck.cpp \
     ../requestcheck.cpp \
     ../cellstiffness_gpu.cpp \
+    ../fft_gpu_solver.cpp \
+    ../opencl_runtime.cpp \
     test_dlca.cpp
 
 HEADERS += \
@@ -173,6 +176,8 @@ HEADERS += \
     test_requestcheck.h \
     ../requestcheck.h \
     ../cellstiffness_gpu.h \
+    ../fft_gpu_solver.h \
+    ../opencl_runtime.h \
     test_dlca.h
 
 # The decoder weights the program ships (:/models/cell_decoder.bin)

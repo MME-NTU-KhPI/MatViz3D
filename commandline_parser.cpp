@@ -80,9 +80,10 @@ QString Commandline_Parser::buildApplicationDescription()
     desc += "  --stress_mode:           stiffness (fast 6 solves -> S, C, moduli) | single (--eps required) | dataset (full 300 loads)\n";
     desc += "  --fft_scheme:            auto | basic | cg  (FFT iterative scheme; auto = CG for porous or high-contrast cells)\n";
     desc += "  --fft_tol:               FFT convergence tolerance (default: 1e-5); --fft_max_iter: iteration cap per load (default: 1000)\n";
-    desc += "  --fft_discretization:    continuous (Moulinec-Suquet, default) | rotated (Willot 2015: converges for true pores, cleaner fields at walls)\n";
+    desc += "  --fft_discretization:    auto (default: rotated for a cell with pores, continuous for a dense one) | continuous (Moulinec-Suquet) | rotated (Willot 2015: converges for true pores, cleaner fields at walls)\n";
     desc += "  --fft_void_eta:          stiffness of the void phase as a fraction of the solid C11 (default: 1e-4). Very soft cells need 1e-6..1e-8:\n"
             "                           the fictitious void stiffness otherwise carries part of the result (see solid_energy_share in the output)\n";
+    desc += "  --fft_gpu:               1 (default) | 0  - solve the FFT load cases on the GPU (OpenCL) when there is one, else on the CPU\n";
     desc += "  --composite_dim:         1d (fibers along Z) | 2d (along X, Y) | 3d (along X, Y, Z)\n";
     desc += "  --composite_packing:     square | hexagonal\n";
     {
@@ -129,7 +130,7 @@ QString Commandline_Parser::buildApplicationDescription()
             "                           mid plane (default: substrate); --mycelium_length, _spores, _unit, _angle, _wiggle, _fuse,\n"
             "                           _taper, _binding, _align, _anchors, _poor: growth settings; --mycelium_file: one piece per line\n"
             "                           (ax ay az bx by bz weight, cell units), overrides the growth\n";
-    desc += "  --form_a/b/c:            bio-inspired / architected forms (neovius_sheet ... hierarchical_gyroid): three shape\n"
+    desc += "  --form_a/b/c:            bio-inspired / architected forms (glass_sponge ... box_shell): three shape\n"
             "                           knobs 0..1 whose meaning depends on the form, e.g. glass_sponge diagonal offset /\n"
             "                           thickness / horizontal bracing (default 0.5 each)\n";
     desc += "  --screenshot <file>:     with --nogui --autostart: a picture of the structure, rendered without a window (.png | .pdf);\n"
@@ -492,10 +493,13 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
     parser.addOption(QCommandLineOption("fft_max_iter",
         "[Stress] FFT iteration cap per load case (default: 1000).", "n"));
     parser.addOption(QCommandLineOption("fft_discretization",
-        "[Stress] Green operator discretization: continuous (Moulinec-Suquet, default) | rotated (Willot 2015, robust for pores). "
+        "[Stress] Green operator discretization: auto (default: rotated for a cell with pores, continuous for a dense one) | "
+        "continuous (Moulinec-Suquet) | rotated (Willot 2015, robust for pores). "
         "Aliases: ms, willot.", "disc"));
     parser.addOption(QCommandLineOption("fft_void_eta",
         "[Stress] Void phase stiffness as a fraction of the solid C11 (default: 1e-4; 1e-6..1e-8 for very soft cells).", "eta"));
+    parser.addOption(QCommandLineOption("fft_gpu",
+        "[Stress] Solve the FFT load cases on the GPU (OpenCL) when there is one: 1 (default) or 0 (CPU).", "on"));
     parser.addOption(QCommandLineOption("eps",
         "[Stress] Prescribed macroscopic strain tensor for '--stress_mode single': exx,eyy,ezz,exy,eyz,exz", "strains"));
     parser.addOption(QCommandLineOption("num_rnd_loads",
@@ -779,8 +783,9 @@ void Commandline_Parser::printJsonHelp()
     addOpt("fft_scheme", "Stress", "string", "scheme", "auto", "FFT iterative scheme: auto (CG for porous / high-contrast cells) | basic (Moulinec-Suquet fixed point) | cg (conjugate gradients)", QStringList() << "auto" << "basic" << "cg");
     addOpt("fft_tol", "Stress", "double", "tol", "1e-5", "FFT convergence tolerance (equilibrium error for basic, relative residual for cg)");
     addOpt("fft_void_eta", "Stress", "double", "eta", "1e-4", "Void phase stiffness as a fraction of the solid C11");
-    addOpt("fft_discretization", "Stress", "string", "disc", "continuous", "Green operator discretization: continuous (Moulinec-Suquet) | rotated (Willot 2015, robust for pores)", QStringList() << "continuous" << "rotated");
+    addOpt("fft_discretization", "Stress", "string", "disc", "auto", "Green operator discretization: auto (rotated for a cell with pores, continuous for a dense one) | continuous (Moulinec-Suquet) | rotated (Willot 2015, robust for pores)", QStringList() << "auto" << "continuous" << "rotated");
     addOpt("fft_max_iter", "Stress", "int", "n", "1000", "FFT iteration cap per load case");
+    addOpt("fft_gpu", "Stress", "bool", "on", "1", "Solve the FFT load cases on the GPU (OpenCL) when there is one; 0 = CPU");
     addOpt("eps", "Stress", "string", "strains", "", "Applied strain tensor for --stress_mode single: exx,eyy,ezz,exy,eyz,exz");
     addOpt("num_rnd_loads", "Stress", "uint", "count", "150", "Number of random loads for Hill yield criterion fit in dataset mode");
     addOpt("local_criterion", "Stress", "string", "criterion", "auto", "Local yield criterion for dataset yield points (auto: per algorithm)", QStringList() << "auto" << "schmid" << "vonmises");
@@ -1472,10 +1477,16 @@ bool Commandline_Parser::applyParameter(const QString& key, const QString& value
     }
     if (normKey == "fft_discretization") {
         const QString v = value.trimmed().toLower();
-        if (v != "continuous" && v != "rotated" && v != "ms" && v != "willot" && v != "moulinec-suquet") {
-            return setErr(QString("Option fft_discretization expects continuous (ms) or rotated (willot); got \"%1\"").arg(value));
+        if (v != "auto" && v != "continuous" && v != "rotated" && v != "ms" && v != "willot" && v != "moulinec-suquet") {
+            return setErr(QString("Option fft_discretization expects auto, continuous (ms) or rotated (willot); got \"%1\"").arg(value));
         }
         params->setFftDiscretization(v);
+        return true;
+    }
+    if (normKey == "fft_gpu") {
+        bool b = true;
+        if (!parseBool(b)) return false;
+        params->setFftGpu(b);
         return true;
     }
     if (normKey == "fft_void_eta") {
@@ -2185,6 +2196,7 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
     if (parser.isSet("fft_void_eta"))            if (!applyCliOption("fft_void_eta", parser.value("fft_void_eta"))) return false;
     if (parser.isSet("fft_discretization"))      if (!applyCliOption("fft_discretization", parser.value("fft_discretization"))) return false;
     if (parser.isSet("fft_max_iter"))            if (!applyCliOption("fft_max_iter", parser.value("fft_max_iter"))) return false;
+    if (parser.isSet("fft_gpu"))                 if (!applyCliOption("fft_gpu", parser.value("fft_gpu"))) return false;
     if (parser.isSet("local_criterion"))         if (!applyCliOption("local_criterion", parser.value("local_criterion"))) return false;
     if (parser.isSet("hill_space"))              if (!applyCliOption("hill_space", parser.value("hill_space"))) return false;
     if (parser.isSet("yield_stress"))            if (!applyCliOption("yield_stress", parser.value("yield_stress"))) return false;

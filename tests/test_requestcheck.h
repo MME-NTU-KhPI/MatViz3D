@@ -13,6 +13,7 @@ private slots:
     void testVoigtBound();
     void testModuliTogether();
     void testSameInAllDirections();
+    void testCubicSymmetryOfTheCell();
     void testVoigtFollowsTheLayers();
     void testHashinShtrikmanForAnIsotropicCell();
     void testPoissonRatiosMustGiveAPositiveCompliance();

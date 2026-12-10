@@ -220,7 +220,8 @@ long long Parameters::lattice_island_voxels_removed = 0;
 QString Parameters::fft_scheme             = "auto";
 double  Parameters::fft_tol                = 1e-5;
 double  Parameters::fft_void_eta           = 1e-4;
-QString Parameters::fft_discretization     = "continuous";
+bool    Parameters::fft_gpu                = true;
+QString Parameters::fft_discretization     = "auto";
 int     Parameters::fft_max_iter           = 1000;
 
 QString Parameters::stressSolver = "ansys";
@@ -438,7 +439,8 @@ void Parameters::resetDefaults()
     fft_scheme = "auto";
     fft_tol = 1e-5;
     fft_void_eta = 1e-4;
-    fft_discretization = "continuous";
+    fft_gpu = true;
+    fft_discretization = "auto";
     fft_max_iter = 1000;
     stressSolver = "ansys";
     stressMode = "dataset";
@@ -1560,8 +1562,8 @@ void Parameters::setFftDiscretization(const QString& value)
     QString norm = value.trimmed().toLower();
     if (norm == "ms" || norm == "moulinec-suquet") norm = "continuous";
     if (norm == "willot") norm = "rotated";
-    if (norm != "continuous" && norm != "rotated") {
-        qWarning() << "fft_discretization expects continuous (ms) or rotated (willot); got" << value
+    if (norm != "continuous" && norm != "rotated" && norm != "auto") {
+        qWarning() << "fft_discretization expects auto, continuous (ms) or rotated (willot); got" << value
                    << "-- keeping" << fft_discretization;
         return;
     }
@@ -1578,6 +1580,13 @@ void Parameters::setFftVoidEta(double value)
     }
     if (fft_void_eta == value) return;
     fft_void_eta = value;
+    emit fftSchemeChanged();
+}
+
+void Parameters::setFftGpu(bool value)
+{
+    if (fft_gpu == value) return;
+    fft_gpu = value;
     emit fftSchemeChanged();
 }
 

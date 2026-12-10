@@ -1,5 +1,7 @@
 #include "celldecoder.h"
 
+#include "cellnet.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -243,6 +245,18 @@ std::vector<uint8_t> CellDecoder::decode(const std::vector<float>& code) const
     std::vector<uint8_t> solid(logits.size());
     for (size_t i = 0; i < logits.size(); ++i) solid[i] = logits[i] >= cut ? 1 : 0;
     return solid;
+}
+
+std::vector<uint8_t> CellDecoder::decodeSymmetric(const std::vector<float>& code, int level) const
+{
+    const std::vector<cellnet::CubeOp> group = cellnet::symmetryGroup(level);
+    if (group.empty()) return decode(code);
+    std::vector<float> share = decodeLogits(code);
+    for (float& v : share) v = 1.0f / (1.0f + std::exp(-v));
+    cellnet::groupAverage(share, 1, cellSize(), group);
+    std::vector<uint8_t> cell(share.size());
+    for (size_t i = 0; i < share.size(); ++i) cell[i] = share[i] >= m_threshold ? 1 : 0;
+    return cell;
 }
 
 std::vector<float> CellDecoder::randomCode(uint32_t seed, double smooth) const

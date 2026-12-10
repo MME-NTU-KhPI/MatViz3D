@@ -82,6 +82,31 @@ std::vector<float> levelWave(int level, int half)
 // per input channel and tap, then out = W * that matrix.
 void conv3(const Conv& c, const std::vector<float>& in, int n, std::vector<float>& out, Scratch& s)
 {
+    if (c.taps == 2) {
+        // 2 x 2 x 2, stride 2: output (i, j, k) reads the inputs (2i + a, 2j + b, 2k + g), a, b, g = 0 or 1.
+        const int m = n / 2, rows = c.cin * 8;
+        const size_t n3 = size_t(n) * n * n, m3 = size_t(m) * m * m;
+        float* col = room(s.col, size_t(rows) * m3);
+#pragma omp parallel for schedule(static)
+        for (int ci = 0; ci < c.cin; ++ci) {
+            const float* src = in.data() + size_t(ci) * n3;
+            for (int a = 0; a < 2; ++a)
+                for (int b = 0; b < 2; ++b)
+                    for (int g = 0; g < 2; ++g) {
+                        float* row = col + size_t(ci * 8 + a * 4 + b * 2 + g) * m3;
+                        for (int i = 0; i < m; ++i)
+                            for (int j = 0; j < m; ++j) {
+                                const float* line = src + (size_t(2 * i + a) * n + (2 * j + b)) * n + g;
+                                float* d = row + (size_t(i) * m + j) * m;
+                                for (int k = 0; k < m; ++k) d[k] = line[2 * k];
+                            }
+                    }
+        }
+        out.resize(size_t(c.cout) * m3);
+        for (int co = 0; co < c.cout; ++co) std::fill_n(out.data() + size_t(co) * m3, m3, c.b[size_t(co)]);
+        gemmAdd(c.cout, int(m3), rows, c.w.data(), col, out.data());
+        return;
+    }
     const int m = n / c.stride, rows = c.cin * 27;
     const size_t n3 = size_t(n) * n * n, m3 = size_t(m) * m * m;
     int at[3][64]; // input index along one axis for a tap and an output position
@@ -296,6 +321,70 @@ void crossAttention(const Cross& a, std::vector<float>& x, int n, const std::vec
         for (size_t i = 0; i < l; ++i) v[i] += add;
     }
     gemmAdd(c, L, c, a.out.w.data(), mix, x.data());
+}
+
+std::vector<CubeOp> symmetryGroup(int level)
+{
+    // The order of cellgen model.OPS: the six permutations of the axes, each with the eight sets of mirrors.
+    static const int perms[6][3] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+    std::vector<CubeOp> group;
+    if (level < 1) return group;
+    const int count = level == 3 ? 6 : 1;
+    for (int p = 0; p < count; ++p)
+        for (int f = 0; f < 8; ++f) group.push_back({ { perms[p][0], perms[p][1], perms[p][2] }, f });
+    return group;
+}
+
+namespace {
+// Index of the point of the original that an operation brings to the point (i0, i1, i2) of the image.
+inline size_t sourceOf(const CubeOp& op, int n, int i0, int i1, int i2)
+{
+    const int at[3] = { i0, i1, i2 };
+    int from[3] = { 0, 0, 0 };
+    for (int d = 0; d < 3; ++d) from[op.perm[d]] = (op.flips >> d & 1) ? n - 1 - at[d] : at[d];
+    return (size_t(from[0]) * n + from[1]) * n + from[2];
+}
+} // namespace
+
+void groupAverage(std::vector<float>& x, int channels, int n, const std::vector<CubeOp>& group)
+{
+    if (group.empty()) return;
+    const size_t n3 = size_t(n) * n * n;
+    if (x.size() != size_t(channels) * n3) return;
+    // The table of the sources once, then every channel through it.
+    std::vector<uint32_t> from(group.size() * n3);
+    for (size_t g = 0; g < group.size(); ++g)
+        for (int i = 0; i < n; ++i)
+            for (int j = 0; j < n; ++j)
+                for (int k = 0; k < n; ++k) from[g * n3 + (size_t(i) * n + j) * n + k] = uint32_t(sourceOf(group[g], n, i, j, k));
+    const double inv = 1.0 / double(group.size());
+    std::vector<float> mean(n3);
+    for (int c = 0; c < channels; ++c) {
+        float* v = x.data() + size_t(c) * n3;
+#pragma omp parallel for schedule(static)
+        for (long p = 0; p < long(n3); ++p) {
+            double sum = 0.0;
+            for (size_t g = 0; g < group.size(); ++g) sum += v[from[g * n3 + size_t(p)]];
+            mean[size_t(p)] = float(sum * inv);
+        }
+        std::copy(mean.begin(), mean.end(), v);
+    }
+}
+
+std::vector<int> orbitSizes(int n, const std::vector<CubeOp>& group)
+{
+    const size_t n3 = size_t(n) * n * n;
+    std::vector<int> sizes(n3, 1);
+    if (group.empty()) return sizes;
+    std::vector<size_t> seen(group.size());
+    for (int i = 0; i < n; ++i)
+        for (int j = 0; j < n; ++j)
+            for (int k = 0; k < n; ++k) {
+                for (size_t g = 0; g < group.size(); ++g) seen[g] = sourceOf(group[g], n, i, j, k);
+                std::sort(seen.begin(), seen.end());
+                sizes[(size_t(i) * n + j) * n + k] = int(std::unique(seen.begin(), seen.end()) - seen.begin());
+            }
+    return sizes;
 }
 
 } // namespace cellnet

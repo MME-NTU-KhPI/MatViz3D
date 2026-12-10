@@ -9,6 +9,7 @@
 
 #include "../cellstiffness.h"
 #include "../cellstiffness_gpu.h"
+#include "../fft_gpu_solver.h"
 #include "../fft_solver_session.hpp"
 #include "../parameters.h"
 #include "../parent_algorithm.h"
@@ -300,8 +301,9 @@ void TestCellStiffness::testCompare()
     QVERIFY(std::isnan(noDensity[4].deviation));
 }
 
-// The GPU solver (tools/neural/gpu_stiffness.py, a separate process) against the program's own: the same cell, law and
-// settings must give the same stiffness. Skipped where no interpreter with PyTorch and a GPU is found.
+// The GPU solver (fft_gpu_solver.h, OpenCL) against the program's own: the same cell, law and settings must give the same
+// stiffness. Both stop at the tolerance 1e-5 along their own path, so they agree to about that, not to the last digit.
+// Skipped where there is no GPU with OpenCL.
 void TestCellStiffness::testGpuSolveEqualsTheCpuSolve()
 {
     const cellstiff::GpuSolver gpu = cellstiff::gpuSolver();
@@ -329,7 +331,7 @@ void TestCellStiffness::testGpuSolveEqualsTheCpuSolve()
     for (int i = 0; i < 6; ++i) scale = std::max(scale, std::abs(cpu.C[size_t(i)][size_t(i)]));
     for (int i = 0; i < 6; ++i)
         for (int j = 0; j < 6; ++j)
-            QVERIFY2(std::abs(g.C[size_t(i)][size_t(j)] - cpu.C[size_t(i)][size_t(j)]) < 2e-4 * scale,
+            QVERIFY2(std::abs(g.C[size_t(i)][size_t(j)] - cpu.C[size_t(i)][size_t(j)]) < 5e-5 * scale,
                      qPrintable(QString("C[%1][%2]: GPU %3, CPU %4").arg(i).arg(j).arg(g.C[size_t(i)][size_t(j)]).arg(cpu.C[size_t(i)][size_t(j)])));
 
     // The softer-void rule: a bar along x alone leaves nothing solid across it, so a second solve follows.
@@ -344,9 +346,12 @@ void TestCellStiffness::testGpuSolveEqualsTheCpuSolve()
     QCOMPARE(b.voidEta, 1e-6);
     QVERIFY(b.shareFirst < 0.985);
 
-    // A cell of the wrong size is refused without starting anything.
+    // A cell of the wrong size is refused without starting anything; so is a grid the FFT kernels do not take (11 is
+    // prime), which the Neural tab then solves on the CPU.
     const Solution wrong = cellstiff::solveOnGpu(gpu, std::vector<uint8_t>(10, 1), 12, law, settings);
     QVERIFY(!wrong.ok && !wrong.error.empty());
+    const Solution prime = cellstiff::solveOnGpu(gpu, std::vector<uint8_t>(11 * 11 * 11, 1), 11, law, settings);
+    QVERIFY(!prime.ok && !prime.cancelled && !prime.error.empty());
 
     // Stopping: the flag set from the start ends the solve without an answer.
     std::atomic<bool> stop{ true };
@@ -354,3 +359,121 @@ void TestCellStiffness::testGpuSolveEqualsTheCpuSolve()
     QVERIFY(stopped.cancelled && !stopped.ok);
 }
 
+
+// The Stress Analysis path: FFTSolverSession with the GPU as its batch solver against the same session on the CPU
+// (CG, same tolerance). A polycrystal of rotated cubic grains with the continuous discretization (an even grid, so
+// the Nyquist modes are in play), and the same grains with pores and Willot's discretization: the stiffness, one load
+// case's fields and a load superposed from the six unit fields.
+void TestCellStiffness::testGpuBatchInTheSession()
+{
+    const fftgpu::Device dev = fftgpu::device();
+    if (!dev.available) QSKIP(qPrintable(QStringLiteral("no GPU solver: ") + QString::fromStdString(dev.reason)));
+    using fftsa::FFTSolverSession;
+    const int n = 12;
+    const size_t n3 = size_t(n) * n * n;
+    fftsa::Mat6 cu{};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) cu[size_t(i)][size_t(j)] = i == j ? 168.4e9 : 121.4e9;
+    for (int i = 3; i < 6; ++i) cu[size_t(i)][size_t(i)] = 75.4e9;
+    std::vector<std::array<double, 3>> orient(6);
+    for (int g = 1; g < 6; ++g) orient[size_t(g)] = { 0.7 * g, 0.4 + 0.3 * g, 1.1 * g };
+    auto batch = [](const FFTSolverSession::BatchRequest& q) {
+        fftgpu::Batch b;
+        b.n = q.n;
+        b.phase = reinterpret_cast<const int32_t*>(q.phase->data());
+        b.materials = *q.lib;
+        b.loads = q.loads;
+        b.rotated = q.rotated;
+        b.tol = q.tol;
+        b.maxIter = q.max_iter;
+        b.softPhase = 0;
+        fftgpu::BatchResult r = fftgpu::solveBatch(b);
+        FFTSolverSession::BatchAnswer a;
+        a.ok = r.ok;
+        a.error = r.error;
+        a.device = r.device;
+        a.strain = std::move(r.strain);
+        a.iterations = r.iterations;
+        a.residual = r.residual;
+        return a;
+    };
+    for (int pores = 0; pores < 2; ++pores) {
+        std::vector<int> grains(n3);
+        for (int z = 0; z < n; ++z)
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x) {
+                    int g = 1 + (x / 4 + 3 * (y / 4) + 9 * (z / 4)) % 5;
+                    if (pores && (x - 6) * (x - 6) + (y - 6) * (y - 6) < 9) g = 0;   // a channel along z
+                    grains[(size_t(z) * n + y) * n + x] = g;
+                }
+        auto make = [&] {
+            FFTSolverSession s(n, n, n, grains, orient, cu, 1e-4);
+            s.set_scheme(FFTSolverSession::Scheme::CG);
+            s.set_tolerance(1e-10);
+            s.set_max_iters(20000);
+            s.set_discretization(pores ? ffth::FFTHomogenizer::Discretization::Rotated : ffth::FFTHomogenizer::Discretization::Continuous);
+            return s;
+        };
+        FFTSolverSession cpu = make(), gpu = make();
+        gpu.set_batch_solver(batch);
+        double Sc[6][6], Cc[6][6], Sg[6][6], Cg[6][6];
+        QVERIFY(cpu.computeCompliance(Sc, Cc));
+        QVERIFY(gpu.computeCompliance(Sg, Cg));
+        QVERIFY2(gpu.batch_active(), gpu.batch_failure().c_str());
+        QVERIFY(gpu.has_unit_fields());
+        QCOMPARE(QString::fromStdString(gpu.batch_device()), QString::fromStdString(dev.name));
+        double scale = 0.0;
+        for (int i = 0; i < 6; ++i) scale = std::max(scale, std::abs(Cc[i][i]));
+        for (int i = 0; i < 6; ++i)
+            for (int j = 0; j < 6; ++j)
+                QVERIFY2(std::abs(Cg[i][j] - Cc[i][j]) < 1e-7 * scale,
+                         qPrintable(QString("pores %1, C[%2][%3]: GPU %4, CPU %5").arg(pores).arg(i).arg(j).arg(Cg[i][j]).arg(Cc[i][j])));
+        // a load case superposed from the unit fields against a CPU solve of it, voxel by voxel
+        const fftsa::Vec6 load{ 1e-4, -3e-5, 2e-5, 4e-5, -1e-5, 2.5e-5 };
+        std::vector<fftsa::Vec6> ec, eg;
+        const auto rc = cpu.solveLoadCaseFull(load, ec);
+        const auto rg = gpu.solveLoadCaseFull(load, eg);
+        QCOMPARE(rg.voxel_idx.size(), rc.voxel_idx.size());
+        double smax = 0.0, sdiff = 0.0, emax = 0.0, ediff = 0.0;
+        for (size_t v = 0; v < rc.voxel_idx.size(); ++v)
+            for (int c = 0; c < 6; ++c) {
+                smax = std::max(smax, std::abs(rc.voxel_stress[v][size_t(c)]));
+                sdiff = std::max(sdiff, std::abs(rc.voxel_stress[v][size_t(c)] - rg.voxel_stress[v][size_t(c)]));
+                emax = std::max(emax, std::abs(ec[v][size_t(c)]));
+                ediff = std::max(ediff, std::abs(ec[v][size_t(c)] - eg[v][size_t(c)]));
+            }
+        QVERIFY2(sdiff < 1e-6 * smax, qPrintable(QString("pores %1: stress field off by %2 of its largest value").arg(pores).arg(sdiff / smax)));
+        QVERIFY2(ediff < 1e-6 * emax, qPrintable(QString("pores %1: strain field off by %2 of its largest value").arg(pores).arg(ediff / emax)));
+        for (int i = 0; i < 6; ++i) QVERIFY(std::abs(rg.macro_stress[size_t(i)] - rc.macro_stress[size_t(i)]) < 1e-7 * smax);
+
+        // one load alone (no unit fields): the single-load-case window
+        FFTSolverSession single = make();
+        single.set_batch_solver(batch);
+        std::vector<fftsa::Vec6> es;
+        const auto rs = single.solveLoadCaseFull(load, es);
+        QVERIFY2(single.batch_active(), single.batch_failure().c_str());
+        QVERIFY(!single.has_unit_fields());
+        double d1 = 0.0;
+        for (size_t v = 0; v < rc.voxel_idx.size(); ++v)
+            for (int c = 0; c < 6; ++c) d1 = std::max(d1, std::abs(rc.voxel_stress[v][size_t(c)] - rs.voxel_stress[v][size_t(c)]));
+        QVERIFY2(d1 < 1e-6 * smax, qPrintable(QString("pores %1: single load off by %2").arg(pores).arg(d1 / smax)));
+    }
+
+    // a grid the kernels do not take falls back to the CPU and says why
+    {
+        const int m = 11;
+        std::vector<int> grains(size_t(m) * m * m, 1);
+        grains[0] = 2;
+        std::vector<std::array<double, 3>> o2(3);
+        o2[2] = { 0.3, 0.6, 0.9 };
+        FFTSolverSession s(m, m, m, grains, o2, cu, 1e-4);
+        s.set_scheme(FFTSolverSession::Scheme::CG);
+        std::string why;
+        s.set_batch_solver(batch, [&](const std::string& w) { why = w; });
+        double S[6][6], C[6][6];
+        QVERIFY(s.computeCompliance(S, C));
+        QVERIFY(!s.batch_active());
+        QVERIFY(!why.empty());
+        QVERIFY(C[0][0] > 1e11);
+    }
+}
