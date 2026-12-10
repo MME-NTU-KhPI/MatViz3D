@@ -145,8 +145,8 @@ Window {
             RowLayout {
                 visible: fftRadio.checked
                 spacing: 16
-                Label { text: qsTr("Scheme:"); color: "#CFCECE"; font.family: montserrat.name; font.pixelSize: 15 }
-                ComboBox {
+                Label { text: qsTr("Scheme:"); color: Theme.c("#CFCECE"); font.family: montserrat.name; font.pixelSize: 15 }
+                CappedComboBox {
                     id: discBox
                     Layout.preferredWidth: 300
                     enabled: !ctrl.isRunning
@@ -165,15 +165,15 @@ Window {
             Label {
                 visible: fftRadio.checked && gpuBox.checked && ctrl.solverBackend.length > 0 && ctrl.cpuAlert.length === 0
                 text: qsTr("FFT on the GPU")
-                color: "#81c784"; font.pixelSize: 12; font.family: inter.name
+                color: Theme.c("#81c784"); font.pixelSize: 12; font.family: inter.name
             }
             Rectangle {
                 visible: fftRadio.checked && (!gpuBox.checked || ctrl.cpuAlert.length > 0)
                 Layout.fillWidth: true
                 implicitHeight: cpuAlertText.implicitHeight + 16
                 radius: 4
-                color: "#3b1f1f"
-                border.color: "#ef5350"
+                color: Theme.c("#3b1f1f")
+                border.color: Theme.c("#ef5350")
                 Label {
                     id: cpuAlertText
                     anchors.fill: parent
@@ -183,7 +183,7 @@ Window {
                           : !gpuBox.checked
                             ? qsTr("Not on the GPU: the GPU box is off. The CPU solves it, much slower.")
                             : qsTr("Not on the GPU: %1. The CPU solves it, much slower.").arg(ctrl.cpuAlert)
-                    color: "#ef5350"; font.bold: true; font.pixelSize: 12; font.family: inter.name
+                    color: Theme.c("#ef5350"); font.bold: true; font.pixelSize: 12; font.family: inter.name
                     wrapMode: Text.WordWrap
                 }
             }

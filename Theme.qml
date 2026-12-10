@@ -100,6 +100,7 @@ QtObject {
         "#ffb74d": "#a14e00",
         "#e0a04a": "#8a5200",
         "#ef5350": "#c62828",
+        "#3b1f1f": "#fdecea",   // background of the "not on the GPU" alert
         "#ff7a77": "#c62828",
         "#e57373": "#c62828",
         "#ef6f62": "#c62828",
