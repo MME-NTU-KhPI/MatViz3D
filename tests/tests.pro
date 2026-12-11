@@ -150,6 +150,7 @@ SOURCES += \
     test_points_input.cpp \
     test_param_panel.cpp \
     test_ansys_locate.cpp \
+    test_ansys_mesh.cpp \
     ../schemacontroller.cpp
 
 HEADERS += \
@@ -188,6 +189,7 @@ HEADERS += \
     test_points_input.h \
     test_param_panel.h \
     test_ansys_locate.h \
+    test_ansys_mesh.h \
     ../schemacontroller.h \
     ../voxelgrid.h
 

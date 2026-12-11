@@ -25,6 +25,7 @@
 #include "test_points_input.h"
 #include "test_param_panel.h"
 #include "test_ansys_locate.h"
+#include "test_ansys_mesh.h"
 
 int main(int argc, char *argv[])
 {
@@ -114,6 +115,9 @@ int main(int argc, char *argv[])
 
     TestAnsysLocate testAnsysLocate;
     runSuite(&testAnsysLocate, "TestAnsysLocate");
+
+    TestAnsysMesh testAnsysMesh;
+    runSuite(&testAnsysMesh, "TestAnsysMesh");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {

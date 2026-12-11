@@ -512,36 +512,29 @@ void ansysWrapper::createFEfromArray8Node(int32_t*** voxels, short int numCubes,
     this->ansys_to_voxel_map.clear();
     this->m_numCubes = numCubes;
     m_weakSpringDone = false;   // new mesh -> springs must be created again
-    QVector<QVector<int>> seedsData;
-    QFile file("crystallization_seeds.csv");
-
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text))
-    {
-        QTextStream in(&file);
-        QString header = in.readLine();
-
-        while (!in.atEnd())
-        {
-            QString line = in.readLine();
-            QStringList parts = line.split(',');
-
-            if (parts.size() >= 3)
+    // One local coordinate system per grain id, 0 .. the largest id in the
+    // grid, each at its grain's centroid. Both used to come from
+    // crystallization_seeds.csv in the working directory, written by the last
+    // generation: a cell opened from HDF5 / Dataset / Neural, or a directory
+    // the file could not be written to, meshed with another structure's seed
+    // count (grains past it fell back to the global CS, i.e. lost their
+    // orientation), and without the file no element was created at all. ESYS
+    // takes only the orientation of a Cartesian CS, so the origin is
+    // informational (where ANSYS draws the triad).
+    int32_t maxGrain = 0;
+    for (int i = 0; i < numCubes; i++)
+        for (int j = 0; j < numCubes; j++)
+            for (int k = 0; k < numCubes; k++)
+                maxGrain = std::max(maxGrain, voxels[i][j][k]);
+    std::vector<std::array<double, 4>> centroid(size_t(maxGrain) + 1, { 0.0, 0.0, 0.0, 0.0 });
+    for (int i = 0; i < numCubes; i++)
+        for (int j = 0; j < numCubes; j++)
+            for (int k = 0; k < numCubes; k++)
             {
-                QVector<int> seed;
-                for (int i = 0; i < 3; ++i)
-                    seed.push_back(parts[i].toInt());
-                seedsData.push_back(seed);
+                const int32_t g = voxels[i][j][k];
+                if (g <= 0) continue;
+                centroid[g][0] += i; centroid[g][1] += j; centroid[g][2] += k; centroid[g][3] += 1.0;
             }
-        }
-        file.close();
-    }
-    else
-    {
-        qWarning() << "Failed to open crystallization_seeds.csv";
-        return;
-    }
-
-    int actualSeedsCount = seedsData.size();
 
     m_texture.setSeed(this->seed);
     if (!m_useCustomTexture) {
@@ -549,15 +542,15 @@ void ansysWrapper::createFEfromArray8Node(int32_t*** voxels, short int numCubes,
                                                 : TextureLibrary::Mode::Cube);
     }
 
-    for (int i = 0; i < actualSeedsCount + 1; ++i)
+    for (int i = 0; i <= maxGrain; ++i)
     {
         double x = 0, y = 0, z = 0;
 
-        if (i != 0)
+        if (i != 0 && centroid[i][3] > 0)
         {
-            x = seedsData[i - 1][0];
-            y = seedsData[i - 1][1];
-            z = seedsData[i - 1][2];
+            x = centroid[i][0] / centroid[i][3];
+            y = centroid[i][1] / centroid[i][3];
+            z = centroid[i][2] / centroid[i][3];
         }
 
         qDebug() << x << y << z;
