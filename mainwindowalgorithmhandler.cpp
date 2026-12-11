@@ -28,6 +28,16 @@ bool MainWindowAlgorithmHandler::validateParameters()
         return false;
     }
 
+    if (params.getSize() > VoxelGrid::kMaxSize) {
+        const QString msg = QString("Cube size %1 is above the largest cube the program builds (%2).")
+                                .arg(params.getSize()).arg(VoxelGrid::kMaxSize);
+        if (OpenGLWidgetQML::getInstance())
+            QMessageBox::warning(nullptr, "Warning!", msg);
+        else
+            qCritical().noquote() << msg;
+        return false;
+    }
+
     if (params.getPoints() <= 0) {
         if (OpenGLWidgetQML::getInstance())
             QMessageBox::warning(nullptr, "Warning!", "Invalid initial points value entered!\nThis will result in incorrect program operation!");
@@ -50,7 +60,7 @@ bool MainWindowAlgorithmHandler::validateParameters()
     return true;
 }
 
-void MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
+bool MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
 {
     clock_t start_time = clock();
 
@@ -59,10 +69,10 @@ void MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
     // pull the grid from under it.
     if (Parameters::voxelsBusy()) {
         qWarning().noquote() << "[Generator] a structure is being generated or solved; START again when that is done";
-        return;
+        return false;
     }
 
-    if (!validateParameters()) return;
+    if (!validateParameters()) return false;
 
     registerAlgorithms();
 
@@ -73,15 +83,16 @@ void MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
             QMessageBox::warning(nullptr, "Error", "Unknown algorithm selected.");
         else
             qCritical() << "Unknown algorithm:" << algorithmName;
-        return;
+        return false;
     }
 
     setAlgorithmFlags(*algorithm);
 
-    if (!executeAlgorithm(*algorithm, algorithmName)) return;
+    if (!executeAlgorithm(*algorithm, algorithmName)) return false;
 
     logExecutionTime(start_time);
     emit algorithmFinished();
+    return true;
 }
 
 void MainWindowAlgorithmHandler::logExecutionTime(clock_t start_time)

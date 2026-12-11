@@ -224,7 +224,7 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
 
     // ── Structure Geometry & Nucleation ───────────────────────────────────
     parser.addOption(QCommandLineOption("size",
-        "[Grid] Voxel grid dimension N for N x N x N cell (integer > 0, e.g. 30).", "n"));
+        "[Grid] Voxel grid dimension N for N x N x N cell (integer 1..1290, e.g. 30).", "n"));
     parser.addOption(QCommandLineOption("points",
         "[Grid] Number of initial nucleation seeds / grains (integer > 0, e.g. 50).", "count"));
     parser.addOption(QCommandLineOption("concentration",
@@ -639,7 +639,7 @@ void Commandline_Parser::printJsonHelp()
     addOpt("cell_frame", "Output", "bool", "", "false", "--screenshot: the twelve edges of the cell as thin grey lines");
 
     // Grid Geometry & Nucleation
-    addOpt("size", "Grid", "int", "n", "", "Voxel grid dimension N for N x N x N cell (integer > 0)");
+    addOpt("size", "Grid", "int", "n", "", "Voxel grid dimension N for N x N x N cell (integer 1..1290)");
     addOpt("points", "Grid", "int", "count", "", "Number of initial nucleation seeds / grains (integer > 0)");
     addOpt("concentration", "Grid", "float", "pct", "", "Nucleation seed density as volume percentage in (0, 100]; overrides --points");
     addOpt("algorithm", "Grid", "string", "name", "Voronoi", "Generation algorithm name", QStringList() << "Voronoi" << "Composite" << "Probability" << "Polycrystall" << "DLCA" << "Lattice" << "Moore" << "Neumann" << "Radial" << "Thin Layer");
@@ -945,6 +945,9 @@ bool Commandline_Parser::applyParameter(const QString& key, const QString& value
     if (normKey == "size") {
         int v = 0;
         if (!parseInt(v, true)) return false;
+        if (v > VoxelGrid::kMaxSize)
+            return setErr(QString("%1 is above the largest cube the program builds (%2)")
+                              .arg(v).arg(VoxelGrid::kMaxSize));
         params->setSize(v);
         return true;
     }

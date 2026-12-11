@@ -13,7 +13,8 @@ public:
     explicit MainWindowAlgorithmHandler(QObject *parent = nullptr);
 
     bool validateParameters();
-    void runAlgorithm(const QString& algorithmName);
+    /// False when nothing was generated (invalid parameters, unknown algorithm, no memory).
+    bool runAlgorithm(const QString& algorithmName);
     void logExecutionTime(clock_t start_time);
     void setAlgorithmFlags(Parent_Algorithm& algorithm);
     void runStressCalculation();

@@ -144,7 +144,8 @@ int main(int argc, char *argv[])
         if (!parser.isSet("autostart")) return 0;
 
         MainWindowAlgorithmHandler handler;
-        handler.runAlgorithm(Parameters::instance()->getAlgorithm());
+        if (!handler.runAlgorithm(Parameters::instance()->getAlgorithm()))
+            return 1;   // the reason is already logged
         // The structure just made, with its own edge (null when the run failed).
         const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
         int32_t*** const gridVoxels = grid ? grid->rows() : nullptr;

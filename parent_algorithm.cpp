@@ -23,23 +23,23 @@ Parent_Algorithm::~Parent_Algorithm()
 
 template <class T> T ***Parent_Algorithm::Create3D(int N1, int N2, int N3)
 {
-    T *** array = new T ** [N1];
-    array[0] = new T * [N1 * N2];
-    array[0][0] = new T [N1 * N2 * N3];
+    // Sizes in size_t: N1 * N2 * N3 in int wrapped negative from 1291^3 on
+    // (std::bad_array_new_length).
+    const size_t n1 = size_t(N1), n2 = size_t(N2), n3 = size_t(N3);
+    T *** array = new T ** [n1];
+    array[0] = new T * [n1 * n2];
+    array[0][0] = new T [n1 * n2 * n3];
 
-    for(int i = 0; i < N1; i++)
+    for(size_t i = 0; i < n1; i++)
     {
-        if(i < N1 - 1)
+        if(i + 1 < n1)
         {
-            array[0][(i + 1)*N2] = &(array[0][0][(i + 1) * N3 * N2]);
-            array[i + 1] = &(array[0][(i + 1) * N2]);
+            array[0][(i + 1) * n2] = &(array[0][0][(i + 1) * n3 * n2]);
+            array[i + 1] = &(array[0][(i + 1) * n2]);
         }
 
-        for(int j = 0; j < N2; j++)
-        {
-            if(j > 0)
-                array[i][j] = array[i][j - 1] + N3;
-        }
+        for(size_t j = 1; j < n2; j++)
+            array[i][j] = array[i][j - 1] + n3;
     }
     return array;
 };
