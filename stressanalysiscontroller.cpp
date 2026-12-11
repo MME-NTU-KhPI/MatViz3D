@@ -391,6 +391,13 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
         setError(tr("No structure generated — press START first"));
         return;
     }
+    if (isAnsys(solver)) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
+            setError(why);
+            return;
+        }
+    }
     if (eps.size() != 6) {
         setError(tr("Expected 6 strain tensor components, got %1").arg(eps.size()));
         return;
@@ -492,6 +499,13 @@ void StressAnalysisController::runDataset(const QString& solver)
         setError(tr("No structure generated — press START first"));
         return;
     }
+    if (isAnsys(solver)) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
+            setError(why);
+            return;
+        }
+    }
 
     const bool   ansys      = isAnsys(solver);
     const short  numCubes   = (short) grid->size();
@@ -563,6 +577,13 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
     if (!grid) {
         setError(tr("No structure generated — press START first"));
         return;
+    }
+    if (isAnsys(solver)) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
+            setError(why);
+            return;
+        }
     }
 
     const bool   ansys     = isAnsys(solver);

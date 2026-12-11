@@ -17,7 +17,9 @@ public:
     bool runAlgorithm(const QString& algorithmName);
     void logExecutionTime(clock_t start_time);
     void setAlgorithmFlags(Parent_Algorithm& algorithm);
-    void runStressCalculation();
+    // Headless solve of the current grid. false (reason logged) when there is
+    // nothing to solve, the solver is not available, or the solve or its file failed.
+    bool runStressCalculation();
 
 signals:
     void algorithmFinished();  // Сигнал для інформування UI

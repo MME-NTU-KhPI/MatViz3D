@@ -1,4 +1,5 @@
 #include "mainwindowalgorithmhandler.h"
+#include "ansyswrapper.h"
 #include "algorithmfactory.h"
 #include "openglwidgetqml.h"
 #include "parameters.h"
@@ -238,12 +239,12 @@ void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)
     algorithm.setLayerDirection(params.getLayerDirection());
 }
 
-void MainWindowAlgorithmHandler::runStressCalculation()
+bool MainWindowAlgorithmHandler::runStressCalculation()
 {
     const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
     if (!grid) {
         qCritical() << "No structure generated; nothing to solve";
-        return;
+        return false;
     }
     int32_t*** const voxels = grid->rows();
 
@@ -254,13 +255,22 @@ void MainWindowAlgorithmHandler::runStressCalculation()
     const bool    fft       = solver.compare("fft", Qt::CaseInsensitive) == 0;
     const double* eps       = p->getStressEps();
 
+    if (!fft) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {
+            qCritical().noquote() << "Stress solve refused:" << why
+                                  << "- install ANSYS (set ANSYS<ver>_DIR) or pass --solver fft";
+            return false;
+        }
+    }
+
     if (p->getStressMode().compare("single", Qt::CaseInsensitive) == 0) {
         SingleShotResult r = fft
                                  ? StressAnalysisFFT().solveSingleLoadCase(numCubes, numPoints, voxels, eps)
                                  : StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, eps);
         if (!r.ok) {
             qCritical() << "Solve failed:" << r.errorMessage;
-            return;
+            return false;
         }
         qInfo() << "macro stress (Pa): sx" << r.macro_stress[0] << " sy" << r.macro_stress[1]
                 << " sz" << r.macro_stress[2] << " sxy" << r.macro_stress[3]
@@ -272,8 +282,9 @@ void MainWindowAlgorithmHandler::runStressCalculation()
         const QString group = saveSingleShotResultToHDF5(filename, r, solver, Parameters::seed, eps);
         if (group.isEmpty()) {
             qCritical() << "Failed to write single-shot result to" << filename;
+            return false;
         }
-        return;
+        return true;
     }
 
     if (p->getStressMode().compare("stiffness", Qt::CaseInsensitive) == 0) {
@@ -288,21 +299,21 @@ void MainWindowAlgorithmHandler::runStressCalculation()
             : StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels);
         if (!r.ok) {
             qCritical() << "Stiffness matrix computation failed:" << r.errorMessage;
-            return;
+            return false;
         }
 
         const QString filename = Parameters::filename.length() ? Parameters::filename : "current_ls.hdf5";
         const QString group = saveStiffnessMatrixToHDF5(filename, r, solver, Parameters::seed);
         if (group.isEmpty()) {
             qCritical() << "Failed to write the stiffness matrix to" << filename;
-            return;
+            return false;
         }
 
         // (saveStiffnessMatrixToHDF5 already logs the file and group.)
         qInfo() << QString("Effective moduli (1/Sii) [Pa]: Ex=%1 Ey=%2 Ez=%3 Gxy=%4 Gyz=%5 Gxz=%6")
                         .arg(r.moduli[0], 0, 'e', 3).arg(r.moduli[1], 0, 'e', 3).arg(r.moduli[2], 0, 'e', 3)
                         .arg(r.moduli[3], 0, 'e', 3).arg(r.moduli[4], 0, 'e', 3).arg(r.moduli[5], 0, 'e', 3);
-        return;
+        return true;
     }
 
     // dataset mode -- writes HDF5 itself
@@ -317,4 +328,5 @@ void MainWindowAlgorithmHandler::runStressCalculation()
         if (p->getNumRndLoads() > 0) sa.num_samples = p->getNumRndLoads();
         sa.estimateStressWithANSYS(numCubes, numPoints, voxels);
     }
+    return true;
 }

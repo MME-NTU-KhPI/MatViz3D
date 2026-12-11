@@ -141,6 +141,12 @@ bool ansysWrapper::run(QString apdl)
     qDebug() << "Ansys path and arguments: " << m_arg;
     qDebug() << "Ansys executable " << m_pathToAns;
 
+    if (m_pathToAns.isEmpty())
+    {
+        qCritical() << "ANSYS is not available; the input file was written, nothing was run:" << fileName;
+        return false;
+    }
+
     QProcess pr;
     pr.setWorkingDirectory(m_projectPath);
     pr.start(m_pathToAns, m_arg);
@@ -238,7 +244,7 @@ QString ansysWrapper::exitCodeToText(int retcode)
     return exitcodes[retcode];
 }
 
-QString ansysWrapper::ansysSysDir() const
+QString ansysWrapper::ansysSysDir()
 {
     QString sysdir = qEnvironmentVariable("ANSYS_SYSDIR");
     if (sysdir.isEmpty())
@@ -1237,40 +1243,63 @@ void ansysWrapper::findNp()
     }
 }
 
-void ansysWrapper::findPathVersion()
+bool ansysWrapper::locateAnsys(QString* executable, int* version, QString* reason)
 {
     QString env;
-    m_ansVersion = -1;
+    int found = -1;
     for (int i = ANS_HI_VER; i >= ANS_LOW_VER; i--)
     {
-        QString envName = "ANSYS" + QString::number(i) + "_DIR";
-        bool ok = qEnvironmentVariableIsSet(envName.toLatin1().data());
-        if (ok)
+        const QString envName = "ANSYS" + QString::number(i) + "_DIR";
+        if (qEnvironmentVariableIsSet(envName.toLatin1().data()))
         {
             env = qEnvironmentVariable(envName.toLatin1().data());
-            qDebug() << "Ansys is found";
-            qDebug() << "\tAnsys version: " << i << "\n" <<
-                "\tAnsys path: " << env;
-            m_ansVersion = i;
+            found = i;
             break;
         }
     }
+    if (version) *version = found;
+    if (found == -1)
+    {
+        if (executable) executable->clear();
+        if (reason)
+            *reason = QString("ANSYS not found: none of ANSYS%1_DIR .. ANSYS%2_DIR is set")
+                          .arg(ANS_HI_VER).arg(ANS_LOW_VER);
+        return false;
+    }
+
+    QString exe = env + QString(QDir::separator()) + "bin" + QString(QDir::separator());
+    exe += ansysSysDir();
+    exe += QString(QDir::separator()) + "ansys" + QString::number(found);
+    #if (defined (_WIN32) || defined (_WIN64))
+        exe += ".exe";
+    #endif
+    if (executable) *executable = exe;
+
+    const QFileInfo info(exe);
+    if (!info.isFile() || !info.isExecutable())
+    {
+        if (reason)
+            *reason = QString("ANSYS executable not found: %1 (from ANSYS%2_DIR)").arg(exe).arg(found);
+        return false;
+    }
+    return true;
+}
+
+void ansysWrapper::findPathVersion()
+{
+    // No ANSYS used to be std::terminate() here, from inside the solver worker.
+    // Now the wrapper is left without a path and run() refuses; the callers
+    // check locateAnsys() before they start a solve at all.
+    QString reason;
+    locateAnsys(&m_pathToAns, &m_ansVersion, &reason);
     if (m_ansVersion == -1)
     {
-        qCritical() << "Ansys not found";
-        std::terminate();
+        qCritical().noquote() << reason;
         return;
     }
-    assert(m_ansVersion != -1);
-    env += QString(QDir::separator()) + "bin" + QString(QDir::separator());
-    m_pathToAns = env;
-
-    m_pathToAns += ansysSysDir();
-
-    m_pathToAns += QString(QDir::separator()) + "ansys" + QString::number(m_ansVersion);
-    #if (defined (_WIN32) || defined (_WIN64))
-        m_pathToAns += ".exe";
-    #endif
+    qDebug() << "Ansys is found";
+    qDebug() << "\tAnsys version: " << m_ansVersion << "\n" <<
+        "\tAnsys path: " << m_pathToAns;
 }
 
 int ansysWrapper::kp(double x, double y)

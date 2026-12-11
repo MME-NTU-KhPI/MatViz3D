@@ -71,7 +71,7 @@ protected:
     void findNp();
     void defaultArgs();
     QString ansysProduct() const;
-    QString ansysSysDir() const;
+    static QString ansysSysDir();
 
     QString mergeVector(QString prefix, std::vector<double> vec);
 
@@ -96,6 +96,13 @@ protected:
 
 public:
     ansysWrapper(bool isBatch = true, bool initAnsys = true);
+
+    // Where ANSYS is: the newest ANSYS<ver>_DIR that is set, and the solver
+    // executable under it. false, with the reason, when no variable is set or
+    // the executable is not there; callers check this before a solve starts.
+    // executable / version are filled in whenever a variable is set.
+    static bool locateAnsys(QString* executable = nullptr, int* version = nullptr,
+                            QString* reason = nullptr);
 
     void setWorkingDirectory(QString path);
     void setSeed(unsigned int seed);

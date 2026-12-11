@@ -24,6 +24,7 @@
 #include "test_voxelgrid.h"
 #include "test_points_input.h"
 #include "test_param_panel.h"
+#include "test_ansys_locate.h"
 
 int main(int argc, char *argv[])
 {
@@ -110,6 +111,9 @@ int main(int argc, char *argv[])
 
     TestParamPanel testParamPanel;
     runSuite(&testParamPanel, "TestParamPanel");
+
+    TestAnsysLocate testAnsysLocate;
+    runSuite(&testAnsysLocate, "TestAnsysLocate");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {

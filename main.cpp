@@ -210,7 +210,8 @@ int main(int argc, char *argv[])
         }
 
         if (parser.isSet("run_stress_calc")) {
-            handler.runStressCalculation();
+            if (!handler.runStressCalculation())
+                return 1;   // the reason is already logged
         } else if (parser.isSet("output")) {
             // No solve requested: still persist the structure, so a
             // generation-only dataset run leaves a file behind.
