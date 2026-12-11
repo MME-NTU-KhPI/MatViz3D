@@ -338,8 +338,13 @@ void TestPrintability::testUniformWallMakesRandomSheetsPrintable()
     b.Generate_To_End();
     const double thinUniform = Parameters::printability.thin_fraction;
 
-    QVERIFY2(thinPlain > 0.1, qPrintable(QString("plain thin fraction %1").arg(thinPlain)));
+    // Since the thin-wall check allows half a voxel diagonal for the staircase
+    // of inclined surfaces (1148387), the plain sheet measures 8.1 % thin here
+    // instead of the >10 % this was written for; it still fails the 2 % limit
+    // by far, and the uniform wall removes it.
+    QVERIFY2(thinPlain > 0.05, qPrintable(QString("plain thin fraction %1").arg(thinPlain)));
     QVERIFY2(thinUniform < 0.05, qPrintable(QString("uniform %1 vs plain %2").arg(thinUniform).arg(thinPlain)));
+    QVERIFY2(thinPlain > thinUniform + 0.05, qPrintable(QString("uniform %1 vs plain %2").arg(thinUniform).arg(thinPlain)));
     QVERIFY(Parameters::printability.ok);
     QVERIFY(std::abs(b.achievedDensity() - 0.35) < 0.01);
     QVERIFY(b.wallVoxels() > 0.0);
