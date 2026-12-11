@@ -58,6 +58,11 @@ QVariantList SchemaController::schemaForGroup(const QString& group) const
             live = QString::number(live.toDouble(), 'g', 6).toDouble();
         }
         m["defValue"]     = live.isValid() ? live : f.defValue;
+        // The points field shows the count in the unit of the points mode. The
+        // raw count under "density" was read back as a percentage and blew
+        // Points up by size^3 / 100 on every rebuild of the panel.
+        if (f.type == ParamField::PointsMode)
+            m["defValue"] = Parameters::instance()->pointsDisplayValue();
         m["minValue"]     = f.minValue;
         m["maxValue"]     = f.maxValue;
 

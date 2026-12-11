@@ -15,6 +15,7 @@ private slots:
     void testBadCountRefused();
     void testConcentrationOutOfRangeRefused();
     void testConcentrationAboveIntRefused();
+    void testPanelShowsTheConcentration();
 };
 
 #endif // TEST_POINTS_INPUT_H

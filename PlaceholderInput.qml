@@ -12,23 +12,35 @@ Item {
 
     property string initialValue: ""
 
+    // textChanged is raised for what the user types only. Text put in from code
+    // (the initial value when the panel is rebuilt, setText) shows a value the
+    // program already holds; applying it again went through a lossy round trip
+    // and, for the points field, through the wrong unit.
+    property bool _settingFromCode: false
+
+    function _putText(t) {
+        _settingFromCode = true
+        textInput.text = t
+        _settingFromCode = false
+    }
+
     Component.onCompleted: {
         if (initialValue !== "") {
-            textInput.text = initialValue
+            _putText(initialValue)
         }
     }
 
     onInitialValueChanged: {
         if (initialValue !== "" && !textInput.activeFocus)
-            textInput.text = initialValue
+            _putText(initialValue)
     }
 
     signal textChanged(string text)
 
-    // Replaces the contents from code (and raises textChanged), for values the
-    // UI recomputes rather than the user typing them.
+    // Replaces the contents from code, for values the UI recomputes rather
+    // than the user typing them. Does not raise textChanged.
     function setText(t) {
-        textInput.text = t
+        _putText(t)
     }
 
     Rectangle {
@@ -68,7 +80,10 @@ Item {
                 }
             }
 
-            onTextChanged: root.textChanged(text)
+            onTextChanged: {
+                if (!root._settingFromCode)
+                    root.textChanged(text)
+            }
         }
     }
 }

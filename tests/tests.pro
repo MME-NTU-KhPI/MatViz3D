@@ -147,7 +147,8 @@ SOURCES += \
     ../opencl_runtime.cpp \
     test_dlca.cpp \
     test_voxelgrid.cpp \
-    test_points_input.cpp
+    test_points_input.cpp \
+    ../schemacontroller.cpp
 
 HEADERS += \
     test_polycrystall_seeding.h \
@@ -183,6 +184,7 @@ HEADERS += \
     test_dlca.h \
     test_voxelgrid.h \
     test_points_input.h \
+    ../schemacontroller.h \
     ../voxelgrid.h
 
 # The decoder weights the program ships (:/models/cell_decoder.bin)

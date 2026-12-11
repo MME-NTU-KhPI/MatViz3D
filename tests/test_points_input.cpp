@@ -1,5 +1,6 @@
 #include "test_points_input.h"
 #include "parameters.h"
+#include "schemacontroller.h"
 
 #include <QtTest>
 
@@ -84,4 +85,37 @@ void TestPointsInput::testConcentrationAboveIntRefused()
     QVERIFY(!p->processPointInput("100"));
     QCOMPARE(p->getPoints(), 1290 * 1290 * 1290);
     QVERIFY(p->getPoints() > 0);
+}
+
+// A rebuilt panel (another algorithm, a preset) seeds the points field from
+// the schema's defValue. Under "density" that was the raw count, which the
+// field then read as a percentage: 50 points became 500 000 (BUG-001).
+void TestPointsInput::testPanelShowsTheConcentration()
+{
+    Parameters* p = Parameters::instance();
+    p->setSize(100);
+    p->setPointsMode("count");
+    QVERIFY(p->processPointInput("50"));
+    p->setPointsMode("density");
+
+    SchemaController sc;
+    sc.onAlgorithmSelected("Voronoi");
+    QString shown;
+    for (const QVariant& v : sc.mainSchema()) {
+        const QVariantMap m = v.toMap();
+        if (m["key"].toString() == "points")
+            shown = m["defValue"].toString();
+    }
+    QCOMPARE(shown, p->pointsDisplayValue());   // "0.005", not "50"
+    QCOMPARE(shown, QString("0.005"));
+    QCOMPARE(p->getPoints(), 50);
+
+    p->setPointsMode("count");
+    sc.onAlgorithmSelected("Voronoi");
+    for (const QVariant& v : sc.mainSchema()) {
+        const QVariantMap m = v.toMap();
+        if (m["key"].toString() == "points")
+            shown = m["defValue"].toString();
+    }
+    QCOMPARE(shown, QString("50"));
 }
