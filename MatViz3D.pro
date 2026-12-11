@@ -275,4 +275,5 @@ HEADERS += \
     texturelibrary.h \
     texturemath.hpp \
     texturecontroller.h \
-    voronoi.h
+    voronoi.h \
+    voxelgrid.h

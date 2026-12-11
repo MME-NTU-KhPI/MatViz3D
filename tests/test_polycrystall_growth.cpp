@@ -26,14 +26,6 @@ public:
         Allocate_Memory();
     }
 
-    ~TestablePolycrystall() override
-    {
-        if (voxels) {
-            Delete3D(voxels);
-            voxels = nullptr;
-        }
-    }
-
     void placeManualSeed(int x, int y, int z, int id)
     {
         voxels[x][y][z] = id;

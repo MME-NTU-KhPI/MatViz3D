@@ -10,6 +10,7 @@
 #include "parameters.h"
 #include "grain_analyzer.h"
 #include "loadstepmanager.h"
+#include "voxelgrid.h"
 /**
  * @brief Structure containing algorithm flags.
  */
@@ -42,7 +43,9 @@ protected:
     int initialWave; ///< Initial wave
     int remainingPoints; ///< Remaining points
     int pointsForThisStep; ///< Number of points for the current step
-    int32_t*** voxels; ///< Voxel representation of the structure
+    int32_t*** voxels = nullptr; ///< [x][y][z] view of m_grid (null until Allocate_Memory())
+    std::shared_ptr<VoxelGrid> m_grid; ///< the cube this algorithm fills; it owns the memory
+    std::string m_allocError; ///< why Allocate_Memory() returned null
     short int numCubes; ///< Number of cubes in the structure
     int numColors; ///< Number of colors
     int32_t color = 0; ///< Current color
@@ -144,6 +147,12 @@ public:
     /** @brief Returns the pointer to voxels. */
     int32_t*** getVoxels() { return voxels; };
 
+    /** @brief The grid being filled (shared, so it can outlive the algorithm); null before Allocate_Memory(). */
+    std::shared_ptr<VoxelGrid> grid() const { return m_grid; }
+
+    /** @brief Why the last Allocate_Memory() returned null (size out of range, out of memory). */
+    const std::string& allocationError() const { return m_allocError; }
+
     /** @brief Returns the algorithm flags. */
     AlgorithmFlags getFlags() const { return flags; };
 
@@ -169,7 +178,7 @@ public:
     /** @brief Generates random starting points in cube. */
     virtual void Initialization(bool isWaveGeneration);
 
-    /** @brief Allocate memory for the initial cube. */
+    /** @brief Allocate the zero-filled cube (owned by the algorithm, see grid()); null when it cannot be had. */
     virtual int32_t*** Allocate_Memory();
 
     /** @brief Cleans up the data. */

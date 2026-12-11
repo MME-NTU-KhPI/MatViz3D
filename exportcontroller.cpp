@@ -1397,8 +1397,7 @@ void ExportController::savePdfTo(QQuickItem* item, const QString& fileName, bool
 bool ExportController::headlessScreenshot(const HeadlessShot& shot, QString* error)
 {
     auto fail = [error](const QString& m) { if (error) *error = m; return false; };
-    if (!Parameters::voxels) return fail(QStringLiteral("no structure to render"));
-    const int n = Parameters::instance()->getSize();
+    if (!Parameters::grid()) return fail(QStringLiteral("no structure to render"));
 
     // A 3D view without a window: the item computes the mesh and the camera
     // exactly as on screen, and renders through renderHeadless().
@@ -1410,7 +1409,7 @@ bool ExportController::headlessScreenshot(const HeadlessShot& shot, QString* err
         view.setPlotWireFrame(true);
     }
     view.setCellFrame(shot.cellFrame);
-    view.setVoxels(Parameters::voxels, static_cast<short>(n));
+    view.setVoxels(Parameters::grid());
 
     ExportController ec;
     ec.setDpi(shot.dpi > 0 ? shot.dpi : 300);
@@ -1752,25 +1751,24 @@ void ExportController::openHDF5()
     int numPoints = lsm.getNumPoints();
     int32_t*** vox = lsm.getVoxelPtr();
 
-    if (cubeSize > 0 && vox) {
+    std::string why;
+    std::shared_ptr<const VoxelGrid> grid = (cubeSize > 0 && vox) ? VoxelGrid::copyOf(vox, cubeSize, &why) : nullptr;
+    if (cubeSize > 0 && vox && !grid) {
+        emit exportFailed(tr("Cannot show the structure: ") + QString::fromStdString(why));
+        return;
+    }
+    if (grid) {
         Parameters* p = Parameters::instance();
         p->setSize(cubeSize);
         p->setPoints(numPoints);
         Parameters::filename = fileName;
         Parameters::percolation_rank6 = -1;
 
-        if (Parameters::voxels) {
-            Parent_Algorithm::Delete3D<int32_t>(Parameters::voxels);
-        }
-        Parameters::voxels = Parent_Algorithm::Create3D<int32_t>(cubeSize, cubeSize, cubeSize);
-        for (int i = 0; i < cubeSize; i++)
-            for (int j = 0; j < cubeSize; j++)
-                for (int k = 0; k < cubeSize; k++)
-                    Parameters::voxels[i][j][k] = vox[i][j][k];
+        Parameters::setGrid(grid);
 
         if (OpenGLWidgetQML* ogl = OpenGLWidgetQML::getInstance()) {
             ogl->setNumColors(numPoints);
-            ogl->setVoxels(Parameters::voxels, cubeSize);
+            ogl->setVoxels(grid);
 
             const auto& local_cs = lsm.getLocalCS();
             if (!local_cs.empty()) {

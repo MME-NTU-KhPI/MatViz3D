@@ -93,9 +93,7 @@ std::shared_ptr<Parent_Algorithm> initializeDlca(int size, int points, unsigned 
 
 void release(const std::shared_ptr<Parent_Algorithm>& algo)
 {
-    int32_t*** voxels = algo->getVoxels();
-    algo->CleanUp();
-    Parent_Algorithm::Delete3D(voxels);
+    algo->CleanUp();   // the algorithm owns its grid
 }
 
 // Saves geometry metadata to a fresh file; the result is the attribute value,

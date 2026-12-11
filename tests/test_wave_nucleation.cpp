@@ -25,14 +25,6 @@ public:
     {
         Allocate_Memory();
     }
-
-    ~TestablePolycrystallWave() override
-    {
-        if (voxels) {
-            Delete3D(voxels);
-            voxels = nullptr;
-        }
-    }
 };
 
 } // namespace
@@ -121,7 +113,5 @@ void TestWaveNucleation::testProbabilityWaveBatchesProgressive()
     // At completion, cumulative seeds placed across all batches must equal totalColors
     QCOMPARE(algo.seedPoints.size(), static_cast<size_t>(totalColors));
 
-    int32_t*** v = algo.getVoxels();
     algo.CleanUp();
-    algo.Delete3D(v);
 }

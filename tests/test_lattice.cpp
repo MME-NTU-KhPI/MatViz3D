@@ -24,14 +24,6 @@ public:
 
     explicit TestableLattice(short int n) : Lattice(n, 1) { Allocate_Memory(); }
 
-    ~TestableLattice() override
-    {
-        if (voxels) {
-            Delete3D(voxels);
-            voxels = nullptr;
-        }
-    }
-
     long long solidCount(int* maxId = nullptr) const
     {
         long long solid = 0;

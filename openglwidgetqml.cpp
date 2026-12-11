@@ -1645,10 +1645,11 @@ void OpenGLWidgetQML::calculateScene()
     isVBOupdateRequired = true;
 }
 
-void OpenGLWidgetQML::setVoxels(int32_t*** voxels, short int numCubes)
+void OpenGLWidgetQML::setVoxels(std::shared_ptr<const VoxelGrid> grid)
 {
-    this->voxels = voxels;
-    this->numCubes = numCubes;
+    m_grid = std::move(grid);
+    this->voxels = m_grid ? m_grid->rows() : nullptr;
+    this->numCubes = m_grid ? static_cast<short>(m_grid->size()) : 0;
 
     if (voxels && numCubes > 0) {
         int maxId = 0;

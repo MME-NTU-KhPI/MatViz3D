@@ -46,16 +46,13 @@ template <class T> T ***Parent_Algorithm::Create3D(int N1, int N2, int N3)
 
 int32_t*** Parent_Algorithm::Allocate_Memory()
 {
-    voxels = this->Create3D<int32_t>(numCubes, numCubes, numCubes); // create continТius allocated 3d dynamic array
-
-    assert(voxels); // the new operator should throw an exeption, but we will check again
-
-    #pragma omp parallel for collapse(3)
-    for(int k = 0; k < numCubes; k++)
-        for(int i = 0; i < numCubes; i++)
-            for(int j = 0; j < numCubes; j++)
-                voxels[k][i][j] = 0;
-
+    // The algorithm owns its cube (m_grid); the program keeps it after the run
+    // through the shared pointer (Parameters::setGrid). Zero-filled by VoxelGrid.
+    voxels = nullptr;
+    m_allocError.clear();
+    m_grid = VoxelGrid::create(numCubes, &m_allocError);
+    if (m_grid)
+        voxels = m_grid->rows();
     return voxels;
 };
 
@@ -66,7 +63,8 @@ template <class T> void Parent_Algorithm::Delete3D(T*** array)
     delete[] array;
 };
 
-// Explicit instantiation of Delete3D for int
+// Explicit instantiations for int (other translation units use them; nothing here does).
+template int32_t*** Parent_Algorithm::Create3D<int32_t>(int, int, int);
 template void Parent_Algorithm::Delete3D<int32_t>(int32_t***);
 
 Parent_Algorithm::Coordinate Parent_Algorithm::randomCoord()

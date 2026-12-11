@@ -12,6 +12,7 @@
 #include "colormap.hpp"
 #include "renderopengl.h"
 #include "stressresult.h"
+#include "voxelgrid.h"
 #include "tensorfieldsnapshot.h"
 #include "tensorglyphbuilder.h"
 
@@ -39,11 +40,11 @@ public:
 
     static OpenGLWidgetQML* getInstance();
     /**
-     * Set the voxel data.
-     * @param voxels 3D array of voxel data.
-     * @param numCubes Number of cubes per dimension.
+     * Show a voxel cube. The view keeps the grid alive while it shows it, so the
+     * program may replace Parameters::grid() without freeing what is drawn.
+     * @param grid the cube (null clears the view).
      */
-    void setVoxels(int32_t*** voxels, short int numCubes);
+    void setVoxels(std::shared_ptr<const VoxelGrid> grid);
 
     /**
      * Retrieve the voxel data.
@@ -408,6 +409,7 @@ protected:
     float distanceFactor = 0;
 
     int32_t*** voxels;
+    std::shared_ptr<const VoxelGrid> m_grid;   ///< what `voxels` points into
     short int numCubes;
     int numColors;
 

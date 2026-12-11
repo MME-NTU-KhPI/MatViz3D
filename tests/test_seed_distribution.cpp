@@ -30,8 +30,7 @@ std::shared_ptr<Parent_Algorithm> initialize(const QString& name, int size, int 
 
 void release(const std::shared_ptr<Parent_Algorithm>& algo)
 {
-    algo->CleanUp();
-    Parent_Algorithm::Delete3D(algo->getVoxels());
+    algo->CleanUp();   // the algorithm owns its grid
 }
 
 // FNV-1a over the ordered seed list.

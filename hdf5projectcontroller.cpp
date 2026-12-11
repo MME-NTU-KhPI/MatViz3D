@@ -313,6 +313,12 @@ void Hdf5ProjectController::pushTo3DView()
     if (needGeomSync) {
         int32_t*** vox = lsm.getVoxelPtr();
         if (!vox) return;
+        std::string why;
+        std::shared_ptr<const VoxelGrid> grid = VoxelGrid::copyOf(vox, m_cubeSize, &why);
+        if (!grid) {
+            qWarning().noquote() << "[HDF5] cannot show the cell:" << QString::fromStdString(why);
+            return;
+        }
 
         Parameters* p = Parameters::instance();
         p->setSize(m_cubeSize);
@@ -322,18 +328,10 @@ void Hdf5ProjectController::pushTo3DView()
         Parameters::publishCellMaterial(m_geomParams, m_geomMeta.algorithm);
         Parameters::percolation_rank6 = -1;
 
-        if (Parameters::voxels) {
-            Parent_Algorithm::Delete3D<int32_t>(Parameters::voxels);
-            Parameters::voxels = nullptr;
-        }
-        Parameters::voxels = Parent_Algorithm::Create3D<int32_t>(m_cubeSize, m_cubeSize, m_cubeSize);
-        for (int i = 0; i < m_cubeSize; i++)
-            for (int j = 0; j < m_cubeSize; j++)
-                for (int k = 0; k < m_cubeSize; k++)
-                    Parameters::voxels[i][j][k] = vox[i][j][k];
+        Parameters::setGrid(grid);
 
         ogl->setNumColors(m_numPoints);
-        ogl->setVoxels(Parameters::voxels, m_cubeSize);
+        ogl->setVoxels(grid);
 
         // Sync grain orientations
         const auto& local_cs = lsm.getLocalCS();

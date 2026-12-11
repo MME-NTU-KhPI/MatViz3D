@@ -24,7 +24,7 @@ signals:
 private:
     void startGifRecording();
     void stopGifRecording();
-    void executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName);
+    bool executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName);
 };
 
 #endif // MAINWINDOWALGORITHMHANDLER_H

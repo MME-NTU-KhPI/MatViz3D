@@ -78,7 +78,7 @@ void MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
 
     setAlgorithmFlags(*algorithm);
 
-    executeAlgorithm(*algorithm, algorithmName);
+    if (!executeAlgorithm(*algorithm, algorithmName)) return;
 
     logExecutionTime(start_time);
     emit algorithmFinished();
@@ -91,14 +91,24 @@ void MainWindowAlgorithmHandler::logExecutionTime(clock_t start_time)
     qDebug() << "Total execution time: " << elapsed_time << " seconds";
 }
 
-void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName)
+bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName)
 {
     Parameters& params = *Parameters::instance();
     OpenGLWidgetQML *ogl = OpenGLWidgetQML::getInstance();
     // The algorithm's own array becomes the grid, and updateScene() below lets the event
     // loop run while it is filled: nothing may free or replace the grid until it is done.
     Parameters::VoxelUse gridInUse;
-    Parameters::voxels = algorithm.Allocate_Memory();
+    if (!algorithm.Allocate_Memory()) {
+        const QString why = QString::fromStdString(algorithm.allocationError());
+        if (ogl)
+            QMessageBox::warning(nullptr, "Warning!", "Cannot allocate the structure: " + why);
+        else
+            qCritical().noquote() << "Cannot allocate the structure:" << why;
+        return false;
+    }
+    // The new cube becomes the program's grid now, as before; the previous one is
+    // freed once nothing holds it (the 3D view lets go in updateScene() below).
+    Parameters::setGrid(algorithm.grid());
 
     // Drop any phase table a previous run published. Only a multi-phase
     // algorithm fills this in, and a stale one left over from, say, a Composite
@@ -119,7 +129,7 @@ void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     auto updateScene = [&]() {
         if (!ogl) return;
-        ogl->setVoxels(algorithm.getVoxels(), algorithm.getNumCubes());
+        ogl->setVoxels(algorithm.grid());
         ogl->DelayFrameUpdate();
         ogl->update();
         QApplication::processEvents();
@@ -204,6 +214,7 @@ void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     updateScene();
     algorithm.CleanUp();
+    return true;
 }
 
 void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)
