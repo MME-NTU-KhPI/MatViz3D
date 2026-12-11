@@ -1,4 +1,5 @@
 #include "stressanalysiscontroller.h"
+#include <stdexcept>
 #include "stressanalysis.h"
 #include "stressanalysis_fft.h"
 #include "parameters.h"
@@ -58,6 +59,29 @@ StressAnalysisController::StressAnalysisController(QObject* parent)
     connect(&m_stiffnessWatcher, &QFutureWatcher<StiffnessMatrixResult>::finished,
             this, &StressAnalysisController::onStiffnessFinished);
 }
+
+// Closing the program while a solve runs (BUG-015): the workers capture
+// `this` and post progress to it, and ~QApplication then waited for the
+// global pool with no window left. Stop the FFT solves at their next
+// iteration and wait for every worker before the members go.
+StressAnalysisController::~StressAnalysisController()
+{
+    m_cancel = true;
+    m_singleShotWatcher.waitForFinished();
+    m_stiffnessWatcher.waitForFinished();
+    m_datasetWatcher.waitForFinished();
+    if (s_instance == this)
+        s_instance = nullptr;
+}
+
+namespace {
+// Thrown from the FFT iteration callback when the controller is going away;
+// a std::exception, so the GPU batch solver catches it, falls back to the
+// CPU, and the CPU callback throws it again out of the solve.
+struct SolveCancelled : std::runtime_error {
+    SolveCancelled() : std::runtime_error("cancelled: the program is closing") {}
+};
+} // namespace
 
 QVariantList StressAnalysisController::matrixToVariant(const double m[6][6])
 {
@@ -422,13 +446,20 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
             return StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, e.data());
 
         auto onIter = [this](int iter, double err) {
+            if (m_cancel.load()) throw SolveCancelled();
             QMetaObject::invokeMethod(this, [this, iter, err]() {
                 appendConvergencePoint(0, iter, err);
             }, Qt::QueuedConnection);
         };
         StressAnalysisFFT sa;
         sa.onBackend = reportBackend;
-        return sa.solveSingleLoadCase(numCubes, numPoints, voxels, e.data(), onIter);
+        try {
+            return sa.solveSingleLoadCase(numCubes, numPoints, voxels, e.data(), onIter);
+        } catch (const SolveCancelled& c) {
+            SingleShotResult r;
+            r.errorMessage = QString::fromLatin1(c.what());
+            return r;
+        }
     });
     m_singleShotWatcher.setFuture(future);
 }
@@ -602,13 +633,20 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
             return StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels, strainVal);
 
         auto onIter = [this](int loadIdx, int iter, double err) {
+            if (m_cancel.load()) throw SolveCancelled();
             QMetaObject::invokeMethod(this, [this, loadIdx, iter, err]() {
                 appendConvergencePoint(loadIdx, iter, err);
             }, Qt::QueuedConnection);
         };
         StressAnalysisFFT sa;
         sa.onBackend = reportBackend;
-        return sa.computeStiffnessMatrix(numCubes, numPoints, voxels, onIter);
+        try {
+            return sa.computeStiffnessMatrix(numCubes, numPoints, voxels, onIter);
+        } catch (const SolveCancelled& c) {
+            StiffnessMatrixResult r;
+            r.errorMessage = QString::fromLatin1(c.what());
+            return r;
+        }
     });
     m_stiffnessWatcher.setFuture(future);
 }
