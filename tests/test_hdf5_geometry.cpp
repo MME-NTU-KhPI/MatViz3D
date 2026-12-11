@@ -88,3 +88,28 @@ void TestHdf5Geometry::testNegativeGrainIdRefused()
     QVERIFY(!lsm.LoadFromHDF5(makeFile(dir, "neg.h5", 8, 3, 8, 8, 8, -7)));
     QVERIFY(lsm.getVoxelPtr() == nullptr);
 }
+
+// Files written while numPoints went through a short (BUG-012): 40000 grains
+// were stored as -25536, 70000 as 4464. Such files open, with the count
+// taken from the grid; a count above the largest id (Lattice: id 1, the
+// panel's points) is the file's own and stays.
+void TestHdf5Geometry::testShortNumPointsTakesTheLargestId()
+{
+    QTemporaryDir dir;
+    LoadStepManager& lsm = LoadStepManager::getInstance();
+    QVERIFY(lsm.LoadFromHDF5(makeFile(dir, "neg.h5", 6, int(short(40000)), 6, 6, 6)));
+    QCOMPARE(lsm.getNumPoints(), 3);
+    QVERIFY(lsm.getVoxelPtr() != nullptr);
+
+    QVERIFY(lsm.LoadFromHDF5(makeFile(dir, "wrapped.h5", 6, 2, 6, 6, 6)));
+    QCOMPARE(lsm.getNumPoints(), 3);
+
+    QVERIFY(lsm.LoadFromHDF5(makeFile(dir, "zero.h5", 6, 0, 6, 6, 6)));
+    QCOMPARE(lsm.getNumPoints(), 3);
+
+    QVERIFY(lsm.LoadFromHDF5(makeFile(dir, "more.h5", 6, 50, 6, 6, 6)));
+    QCOMPARE(lsm.getNumPoints(), 50);
+
+    QVERIFY(lsm.LoadFromHDF5(makeFile(dir, "big.h5", 6, 40000, 6, 6, 6)));
+    QCOMPARE(lsm.getNumPoints(), 40000);   // an int count above 32767 reads back as written
+}

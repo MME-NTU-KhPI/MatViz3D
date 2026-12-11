@@ -23,14 +23,14 @@ public:
     StressAnalysisFFT();
 
     // Same entry-point signature as StressAnalysis::estimateStressWithANSYS.
-    void estimateStressWithFFT(short int numCubes, short int numPoints, int32_t ***voxels);
+    void estimateStressWithFFT(short int numCubes, int numPoints, int32_t ***voxels);
 
     // Solve a single known load case (macro strain, pipeline order
     // [exx,eyy,ezz,exy,eyz,exz], tensor shear) and return the macro stress --
     // no HDF5 output, no Hill calibration.  Used by the single-shot UI.
     // onIter, if set, is called with (iteration, equilibrium_error) after every
     // FFT iteration -- lets the UI stream a live convergence plot.
-    SingleShotResult solveSingleLoadCase(short int numCubes, short int numPoints,
+    SingleShotResult solveSingleLoadCase(short int numCubes, int numPoints,
                                          int32_t ***voxels, const double eps[6],
                                          const std::function<void(int, double)>& onIter = nullptr);
 
@@ -41,7 +41,7 @@ public:
     // seconds instead of a full dataset build.
     // onIter, if set, is called with (loadIndex 0..5, iteration, error) for
     // every iteration of every one of the 6 solves.
-    StiffnessMatrixResult computeStiffnessMatrix(short int numCubes, short int numPoints,
+    StiffnessMatrixResult computeStiffnessMatrix(short int numCubes, int numPoints,
                                                  int32_t ***voxels,
                                                  const std::function<void(int, int, double)>& onIter = nullptr);
 

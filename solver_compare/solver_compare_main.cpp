@@ -434,7 +434,7 @@ int main(int argc, char** argv)
         if (doFFT) {
             StressAnalysisFFT fft;
             fft.fft_tol = tol; fft.fft_max_iter = maxit;   // C11/C12/C44 keep defaults
-            SingleShotResult r = fft.solveSingleLoadCase((short)N, (short)G, vox, eps);
+            SingleShotResult r = fft.solveSingleLoadCase((short)N, G, vox, eps);
             row.fok = r.ok;
             if (r.ok) {
                 std::memcpy(row.sf, r.macro_stress, sizeof row.sf);
@@ -450,7 +450,7 @@ int main(int argc, char** argv)
 
         if (doANSYS) {
             StressAnalysis ans;
-            SingleShotResult r = ans.solveSingleLoadCase((short)N, (short)G, vox, eps);
+            SingleShotResult r = ans.solveSingleLoadCase((short)N, G, vox, eps);
             row.aok = r.ok;
             if (r.ok) {
                 std::memcpy(row.sa, r.macro_stress, sizeof row.sa);

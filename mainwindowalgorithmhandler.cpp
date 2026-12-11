@@ -250,7 +250,7 @@ bool MainWindowAlgorithmHandler::runStressCalculation()
 
     Parameters* p = Parameters::instance();
     const short   numCubes  = static_cast<short>(grid->size());
-    const short   numPoints = static_cast<short>(p->getPoints());
+    const int     numPoints = p->getPoints();
     const QString solver    = p->getStressSolver();
     const bool    fft       = solver.compare("fft", Qt::CaseInsensitive) == 0;
     const double* eps       = p->getStressEps();

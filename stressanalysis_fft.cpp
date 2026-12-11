@@ -255,7 +255,7 @@ static void applyThreadLimit(const char* where)
 // ─────────────────────────────────────────────────────────────────────────────
 //  Main: three-phase stress estimation via the FFT solver
 // ─────────────────────────────────────────────────────────────────────────────
-void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numPoints, int32_t ***voxels)
+void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, int numPoints, int32_t ***voxels)
 {
     qDebug() << "\n[StressAnalysisFFT] ████████████████████████████████████████████████";
     qDebug() << "[StressAnalysisFFT] START estimateStressWithFFT";
@@ -536,7 +536,7 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numP
 //  Single known load case: no Hill calibration, no HDF5 output. Used by the
 //  single-shot / verification UI.
 // ─────────────────────────────────────────────────────────────────────────────
-SingleShotResult StressAnalysisFFT::solveSingleLoadCase(short int numCubes, short int numPoints,
+SingleShotResult StressAnalysisFFT::solveSingleLoadCase(short int numCubes, int numPoints,
                                                          int32_t ***voxels, const double eps[6],
                                                          const std::function<void(int, double)>& onIter)
 {
@@ -693,7 +693,7 @@ SingleShotResult StressAnalysisFFT::solveSingleLoadCase(short int numCubes, shor
 //  computeCompliance()) so each of the 6 solves can be tagged with its load
 //  index for the caller's onIter callback, and so every step can be logged.
 // ─────────────────────────────────────────────────────────────────────────────
-StiffnessMatrixResult StressAnalysisFFT::computeStiffnessMatrix(short int numCubes, short int numPoints,
+StiffnessMatrixResult StressAnalysisFFT::computeStiffnessMatrix(short int numCubes, int numPoints,
                                                                  int32_t ***voxels,
                                                                  const std::function<void(int, int, double)>& onIter)
 {

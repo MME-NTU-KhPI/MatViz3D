@@ -14,6 +14,7 @@ private slots:
     void testCubeSizeLargerThanTheDatasetRefused();
     void testNonCubicDatasetRefused();
     void testNegativeGrainIdRefused();
+    void testShortNumPointsTakesTheLargestId();
 };
 
 #endif // TEST_HDF5_GEOMETRY_H

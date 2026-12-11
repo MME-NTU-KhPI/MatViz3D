@@ -107,7 +107,7 @@ static void applyGrainMaterials(ansysWrapper& wr, const GrainMaterials& gm,
 //  PHASE 1.5: 150 random loads   -> fit Hill ellipsoid (P_Hill)
 //  PHASE 2.0: 300 Hill loads     -> main stress field computation
 // ─────────────────────────────────────────────────────────────────────────────
-void StressAnalysis::estimateStressWithANSYS(short int numCubes, short int numPoints, int32_t ***voxels)
+void StressAnalysis::estimateStressWithANSYS(short int numCubes, int numPoints, int32_t ***voxels)
 {
     qDebug() << "\n[StressAnalysis] ████████████████████████████████████████████████";
     qDebug() << "[StressAnalysis] START estimateStressWithANSYS";
@@ -359,7 +359,7 @@ void StressAnalysis::estimateStressWithANSYS(short int numCubes, short int numPo
 //  Each load applies a unit strain along one component (ex, ey, ez, gxy, ...)
 //  Result: S[6][6] via calculateElasticProperties
 // ─────────────────────────────────────────────────────────────────────────────
-bool StressAnalysis::computeElasticProperties(short int numCubes, short int numPoints, int32_t ***voxels,
+bool StressAnalysis::computeElasticProperties(short int numCubes, int numPoints, int32_t ***voxels,
                                               double strain_val, ansysWrapper::ElasticProperties& out)
 {
     qDebug() << "\n[StressAnalysis::computeElasticProperties] ────────────────────────────────";
@@ -439,7 +439,7 @@ bool StressAnalysis::computeElasticProperties(short int numCubes, short int numP
     return true;
 }
 
-bool StressAnalysis::computeSMatrix(short int numCubes, short int numPoints, int32_t ***voxels, double strain_val, double S_out[6][6])
+bool StressAnalysis::computeSMatrix(short int numCubes, int numPoints, int32_t ***voxels, double strain_val, double S_out[6][6])
 {
     ansysWrapper::ElasticProperties props;
     if (!computeElasticProperties(numCubes, numPoints, voxels, strain_val, props)) return false;
@@ -454,7 +454,7 @@ bool StressAnalysis::computeSMatrix(short int numCubes, short int numPoints, int
 //  runs as computeSMatrix(), but keeps the full C/P (calculateElasticProperties
 //  already computes them) instead of discarding everything but S.
 // ─────────────────────────────────────────────────────────────────────────────
-StiffnessMatrixResult StressAnalysis::computeStiffnessMatrix(short int numCubes, short int numPoints,
+StiffnessMatrixResult StressAnalysis::computeStiffnessMatrix(short int numCubes, int numPoints,
                                                               int32_t ***voxels, double strain_val)
 {
     StiffnessMatrixResult r;
@@ -497,7 +497,7 @@ StiffnessMatrixResult StressAnalysis::computeStiffnessMatrix(short int numCubes,
 //  Loads are sampled uniformly in 6D deviatoric space and converted to
 //  strain via S (from phase 1.0)
 // ─────────────────────────────────────────────────────────────────────────────
-bool StressAnalysis::calibrateHillMatrix(short int numCubes, short int numPoints, int32_t ***voxels, double strain_val, const double S_matrix[6][6])
+bool StressAnalysis::calibrateHillMatrix(short int numCubes, int numPoints, int32_t ***voxels, double strain_val, const double S_matrix[6][6])
 {
     qDebug() << "\n[StressAnalysis::calibrateHillMatrix] ──────────────────────────────";
     qDebug() << "[StressAnalysis::calibrateHillMatrix] Calibrating Hill ellipsoid";
@@ -610,7 +610,7 @@ bool StressAnalysis::calibrateHillMatrix(short int numCubes, short int numPoints
 //  HDF5 output.  Used by the single-shot / verification UI.  Modeled on
 //  computeSMatrix() but with one applied load instead of six.
 // ─────────────────────────────────────────────────────────────────────────────
-SingleShotResult StressAnalysis::solveSingleLoadCase(short int numCubes, short int numPoints,
+SingleShotResult StressAnalysis::solveSingleLoadCase(short int numCubes, int numPoints,
                                                       int32_t ***voxels, const double eps[6])
 {
     SingleShotResult out;

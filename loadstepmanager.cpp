@@ -4,6 +4,7 @@
 #include "parent_algorithm.h"
 #include <QFile>
 #include <QTextStream>
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 
@@ -304,12 +305,23 @@ bool LoadStepManager::LoadGeomSet(int geom_set_num, HDF5Wrapper& hdf5)
 
         if (cubeSize > 0 && !voxels_vector.empty()) {
             voxels = Parent_Algorithm::Create3D<int32_t>(cubeSize, cubeSize, cubeSize);
+            int32_t maxId = 0;
             for (int i = 0; i < cubeSize; i++)
                 for (int j = 0; j < cubeSize; j++)
                     for (int k = 0; k < cubeSize; k++)
                     {
                         voxels[i][j][k] = voxels_vector[i][j][k];
+                        maxId = std::max(maxId, voxels[i][j][k]);
                     }
+            // Files written before numPoints was an int hold it as a short:
+            // 32768..65535 grains came out negative, more wrapped to a smaller
+            // positive number. The grid knows the real largest id.
+            if (numPoints <= 0 || numPoints < maxId) {
+                if (numPoints != 0)
+                    qWarning() << "HDF5 geometry set" << geom_set_num << ": numPoints" << numPoints
+                               << "is below the largest grain id" << maxId << "- taking" << maxId;
+                numPoints = std::max<int32_t>(maxId, 1);
+            }
         }
     } else {
         qWarning() << "Geom set" << geom_set_num << "has no voxel geometry (cubeSize ="

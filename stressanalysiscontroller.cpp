@@ -407,7 +407,7 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
 
     const bool  ansys     = isAnsys(solver);
     const short numCubes  = (short) grid->size();
-    const short numPoints = (short) Parameters::instance()->getPoints();
+    const int numPoints = Parameters::instance()->getPoints();
     std::array<double, 6> e;
     std::copy(std::begin(m_lastEps), std::end(m_lastEps), e.begin());
 
@@ -509,7 +509,7 @@ void StressAnalysisController::runDataset(const QString& solver)
 
     const bool   ansys      = isAnsys(solver);
     const short  numCubes   = (short) grid->size();
-    const short  numPoints  = (short) Parameters::instance()->getPoints();
+    const int    numPoints  = Parameters::instance()->getPoints();
     const int    numSamples = m_numSamples;
     const int    numCalib   = m_numCalib;
     const double strainVal  = m_strainVal;
@@ -588,7 +588,7 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
 
     const bool   ansys     = isAnsys(solver);
     const short  numCubes  = (short) grid->size();
-    const short  numPoints = (short) Parameters::instance()->getPoints();
+    const int    numPoints = Parameters::instance()->getPoints();
     const double strainVal = m_strainVal;
 
     resetConvergence(!ansys, 6);
