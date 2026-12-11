@@ -2,6 +2,7 @@
 #include "ansyswrapper.h"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
@@ -83,4 +84,49 @@ void TestAnsysLocate::testWrapperWithoutAnsysRefusesToRun()
 {
     ansysWrapper wr(true);
     QVERIFY(!wr.run(QStringLiteral("/PREP7\nFINISH\n")));
+}
+
+namespace {
+
+// A fake ANSYS installation with `content` as the solver program; the wrapper
+// must be built after the variable is set (it looks ANSYS up in its constructor).
+bool runFakeAnsys(const QByteArray& content, qint64* ms = nullptr)
+{
+    QTemporaryDir root;
+    if (!root.isValid())
+        return false;
+    qputenv("ANSYS252_DIR", root.path().toLocal8Bit());
+    QString exe;
+    ansysWrapper::locateAnsys(&exe);
+    writeExecutable(exe, content);
+    ansysWrapper wr(true);
+    QElapsedTimer t;
+    t.start();
+    const bool ok = wr.run(QStringLiteral("/PREP7\nFINISH\n"));
+    if (ms) *ms = t.elapsed();
+    return ok;
+}
+
+} // namespace
+
+// The program is there and executable but cannot be started (not a binary,
+// no #! line): the wrapper waited for it forever at 100 % CPU (BUG-009).
+void TestAnsysLocate::testProgramThatDoesNotStartIsAnError()
+{
+    qint64 ms = -1;
+    QVERIFY(!runFakeAnsys("not a program\n", &ms));
+    QVERIFY2(ms < 5000, qPrintable(QString::number(ms)));
+}
+
+void TestAnsysLocate::testProgramThatCrashesIsAnError()
+{
+    QVERIFY(!runFakeAnsys("#!/bin/sh\nkill -9 $$\n"));
+}
+
+// 0 and 8 are ANSYS's successful exits; anything else is a failure.
+void TestAnsysLocate::testExitCodes()
+{
+    QVERIFY(runFakeAnsys("#!/bin/sh\nexit 0\n"));
+    QVERIFY(runFakeAnsys("#!/bin/sh\nexit 8\n"));
+    QVERIFY(!runFakeAnsys("#!/bin/sh\nexit 3\n"));
 }

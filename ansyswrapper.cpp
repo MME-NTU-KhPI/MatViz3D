@@ -151,12 +151,23 @@ bool ansysWrapper::run(QString apdl)
     pr.setWorkingDirectory(m_projectPath);
     pr.start(m_pathToAns, m_arg);
 
+    // A program that never started used to send the loop below spinning at
+    // 100 % CPU (waitForFinished() returns false at once for it), and its exit
+    // code 0 would then have counted as success.
+    if (!pr.waitForStarted(60000))
+    {
+        qCritical().noquote() << "ANSYS did not start:" << m_pathToAns << "-" << pr.errorString();
+        return false;
+    }
+
     QString monitorFilePath = m_projectPath + "/" + m_jobName + ".mntr";
     QFile monitorFile(monitorFilePath);
 
     QString lastLine, oldLastLine;
     while (!pr.waitForFinished(1000)) // Check every second
     {
+        if (pr.state() == QProcess::NotRunning)
+            break;   // ended without "finished" (crash, read error): waitForFinished() no longer waits
         if (monitorFile.exists() && monitorFile.open(QIODevice::ReadOnly | QIODevice::Text))
         {
             QTextStream in(&monitorFile);
@@ -208,6 +219,11 @@ bool ansysWrapper::run(QString apdl)
         qDebug() << "[applyPeriodicBC/run] [DEBUG] could not open output.dat at" << (m_projectPath + "/" + OUTPUTFILE);
     }
 
+    if (pr.exitStatus() != QProcess::NormalExit)
+    {
+        qCritical().noquote() << "ANSYS ended abnormally:" << pr.errorString();
+        return false;
+    }
     bool status = pr.exitCode() == 0 || pr.exitCode() == 8;
     return status;
 }

@@ -18,6 +18,9 @@ private slots:
     void testVariableWithoutExecutable();
     void testExecutableFound();
     void testWrapperWithoutAnsysRefusesToRun();
+    void testProgramThatDoesNotStartIsAnError();
+    void testProgramThatCrashesIsAnError();
+    void testExitCodes();
 
 private:
     QList<QPair<QByteArray, QByteArray>> m_saved;   // ANSYS*_DIR of the environment the tests ran in
