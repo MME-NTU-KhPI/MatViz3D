@@ -586,6 +586,9 @@ void OpenGLWidgetQML::setNumCubes(int numCubes)
 
 void OpenGLWidgetQML::setNumColors(int numColors)
 {
+    // Never a negative size for the resize below (std::length_error).
+    if (numColors < 0)
+        numColors = 0;
     this->numColors = numColors;
     this->colors = generateDistinctColors();
     directionFactors.resize(numColors);

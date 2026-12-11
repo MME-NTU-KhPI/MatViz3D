@@ -9,6 +9,8 @@
 #include <QPointer>
 #include <QTimer>
 #include <utility>
+#include <limits>
+#include <cmath>
 
 Parameters* Parameters::m_instance = nullptr;
 
@@ -459,36 +461,48 @@ void Parameters::resetDefaults()
     percolation_rank6 = -1;
 }
 
-void Parameters::processPointInput(const QString &text)
+bool Parameters::processPointInput(const QString &text)
 {
     bool ok = false;
     OpenGLWidgetQML *ogl = OpenGLWidgetQML::getInstance();
+    const long long volume = static_cast<long long>(size) * size * size;
+    long long count = 0;
 
     if (getPointsMode() == "count")
     {
-        points = text.toInt(&ok);
-        if (ok && ogl != nullptr)
-        {
-            ogl->setNumColors(points);
-        }
+        count = text.trimmed().toLongLong(&ok);
     }
     else if (getPointsMode() == "density")
     {
-        double concentration = text.toDouble(&ok);
+        const double concentration = text.trimmed().toDouble(&ok);
+        ok = ok && std::isfinite(concentration) && concentration > 0.0 && concentration <= 100.0;
+        // Rounded, not truncated: pointsDisplayValue() converts the other
+        // way, and truncation made a count lose a point on every trip
+        // through the concentration field.
         if (ok)
-        {
-            const double volume = std::pow(static_cast<double>(size), 3);
-            // Rounded, not truncated: pointsDisplayValue() converts the other
-            // way, and truncation made a count lose a point on every trip
-            // through the concentration field.
-            points = static_cast<int>(std::lround(concentration * volume / 100.0));
-            if (ogl)
-                ogl->setNumColors(points);
-        }
-        qDebug() << "Calculated Points:" << points;
+            count = std::llround(concentration * static_cast<double>(volume) / 100.0);
     }
 
+    // A seed per voxel at most, and at least one. Anything else used to go
+    // straight into points and setNumColors(): a negative count (or one past
+    // INT_MAX, which wrapped negative) threw std::length_error out of the
+    // palette resize and terminated the program while the user was typing.
+    if (!ok || count < 1 || count > volume || count > std::numeric_limits<int>::max())
+    {
+        qWarning().noquote() << QString("Points \"%1\" refused: %2 must give 1 .. %3 seeds for a %4^3 cube")
+                                    .arg(text, getPointsMode() == "density" ? "a concentration in (0, 100] %"
+                                                                            : "the count")
+                                    .arg(volume).arg(size);
+        return false;
+    }
+
+    points = static_cast<int>(count);
+    if (ogl != nullptr)
+        ogl->setNumColors(points);
+    qDebug() << "Calculated Points:" << points;
+
     emit initialConditionSelectionChanged();
+    return true;
 }
 
 QString Parameters::pointsDisplayValue() const

@@ -146,7 +146,8 @@ SOURCES += \
     ../fft_gpu_solver.cpp \
     ../opencl_runtime.cpp \
     test_dlca.cpp \
-    test_voxelgrid.cpp
+    test_voxelgrid.cpp \
+    test_points_input.cpp
 
 HEADERS += \
     test_polycrystall_seeding.h \
@@ -181,6 +182,7 @@ HEADERS += \
     ../opencl_runtime.h \
     test_dlca.h \
     test_voxelgrid.h \
+    test_points_input.h \
     ../voxelgrid.h
 
 # The decoder weights the program ships (:/models/cell_decoder.bin)

@@ -22,6 +22,7 @@
 #include "test_requestcheck.h"
 #include "test_dlca.h"
 #include "test_voxelgrid.h"
+#include "test_points_input.h"
 
 int main(int argc, char *argv[])
 {
@@ -102,6 +103,9 @@ int main(int argc, char *argv[])
 
     TestVoxelGrid testVoxelGrid;
     runSuite(&testVoxelGrid, "TestVoxelGrid");
+
+    TestPointsInput testPointsInput;
+    runSuite(&testPointsInput, "TestPointsInput");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {

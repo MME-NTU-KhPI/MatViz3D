@@ -328,7 +328,15 @@ public:
     Q_INVOKABLE void setMaterial1(const QString& value);
     Q_INVOKABLE void setMaterial2(const QString& value);
 
-    Q_INVOKABLE void processPointInput(const QString &text);
+    /**
+     * @brief Applies the points field: a count under "count", a percentage of
+     *        the cube volume under "density".
+     *
+     * Refused, with points left as they were, unless the result is a whole
+     * number of seeds in 1 .. size^3 (a concentration in (0, 100]).
+     * @return whether the text was taken.
+     */
+    Q_INVOKABLE bool processPointInput(const QString &text);
 
     /**
      * @brief The current point count expressed in the units of the current
