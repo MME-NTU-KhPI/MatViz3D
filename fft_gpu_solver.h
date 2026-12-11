@@ -70,6 +70,10 @@ Device device();
 /// Grid sizes the FFT kernels take: n = 2^a 3^b 5^c 7^d from 2 to 1024.
 bool supportedSize(int n);
 
+/// The OpenCL source of the kernels for a grid of n with `pairs` packed load
+/// pairs, as handed to the driver (no device needed; tests check its numbers).
+std::string kernelSource(int n, int pairs = 3);
+
 /// GPU memory one solve of an n^3 cell takes with `loads` loads at once (four vectors of 12 floats per voxel per
 /// pair of loads, and the phase of every voxel).
 size_t bytesNeeded(int n, int loads = 6);

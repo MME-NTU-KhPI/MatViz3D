@@ -56,6 +56,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include "numericlocale.h"
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -298,6 +299,8 @@ static void usage(const char* argv0)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);   // needed by ansysWrapper (QProcess etc.)
+
+    useCNumericFormat();   // numbers keep the C format (BUG-025, BUG-026)
 
     // ── defaults ────────────────────────────────────────────────────────────
     int          N        = 16;

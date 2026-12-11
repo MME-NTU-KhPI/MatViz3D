@@ -133,7 +133,7 @@ HEADERS += \
     ../propertyselectorcontroller.h ../requestcheck.h ../stiffnesssurfacebuilder.h \
     ../stiffnesssurfaceitem.h ../stiffnesssurfacerenderer.h ../svgexporter.hpp \
     ../tensorfieldsnapshot.h ../tensorglyphbuilder.h ../tensormath.hpp ../tensormath_selftest.hpp \
-    ../texturecontroller.h ../texturelibrary.h ../texturemath.hpp ../voxelgrid.h
+    ../texturecontroller.h ../texturelibrary.h ../texturemath.hpp ../voxelgrid.h ../numericlocale.h
 
 # qml.qrc is intentionally omitted: this is a console tool, no QML engine is
 # started. If your build complains about missing QML type registrations, add

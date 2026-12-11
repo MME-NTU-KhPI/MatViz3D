@@ -27,12 +27,16 @@
 #include "test_ansys_locate.h"
 #include "test_ansys_mesh.h"
 #include "test_hdf5_geometry.h"
+#include "test_numeric_locale.h"
+#include "numericlocale.h"
 
 int main(int argc, char *argv[])
 {
     // QGuiApplication is required for GUI math/color primitives (QMatrix4x4, QColor, QRgb)
     // but operates headlessly without opening any windows.
     QGuiApplication app(argc, argv);
+
+    useCNumericFormat();   // numbers keep the C format (BUG-025, BUG-026)
 
     int totalFailures = 0;
 
@@ -122,6 +126,9 @@ int main(int argc, char *argv[])
 
     TestHdf5Geometry testHdf5Geometry;
     runSuite(&testHdf5Geometry, "TestHdf5Geometry");
+
+    TestNumericLocale testNumericLocale;
+    runSuite(&testNumericLocale, "TestNumericLocale");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {

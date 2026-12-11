@@ -30,6 +30,7 @@
 #include "exportcontroller.h"
 #include "tensormath_selftest.hpp"
 #include <hdf5.h>
+#include "numericlocale.h"
 #include <vector>
 
 #ifdef _WIN32
@@ -110,6 +111,8 @@ int main(int argc, char *argv[])
     clean_argv.push_back(nullptr);
 
     QApplication app(clean_argc, clean_argv.data());
+
+    useCNumericFormat();   // numbers keep the C format (BUG-025, BUG-026)
 
     QApplication::setApplicationName("MatViz3D");
     QApplication::setApplicationVersion("3.0.0");

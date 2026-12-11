@@ -276,4 +276,5 @@ HEADERS += \
     texturemath.hpp \
     texturecontroller.h \
     voronoi.h \
+    numericlocale.h \
     voxelgrid.h
