@@ -21,6 +21,7 @@ private slots:
     void testProgramThatDoesNotStartIsAnError();
     void testProgramThatCrashesIsAnError();
     void testExitCodes();
+    void testMissingResultsAreAnError();
 
 private:
     QList<QPair<QByteArray, QByteArray>> m_saved;   // ANSYS*_DIR of the environment the tests ran in

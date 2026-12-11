@@ -1799,7 +1799,7 @@ void ansysWrapper::generate_random_angles(double *angl, bool in_deg, double epsi
     }
 }
 
-void ansysWrapper::load_loadstep(int num)
+bool ansysWrapper::load_loadstep(int num)
 {
     const int num_columns = 19;   // ID;X;Y;Z;UX;UY;UZ;SX;SY;SZ;SXY;SYZ;SXZ;EpsX;EpsY;EpsZ;EpsXY;EpsYZ;EpsXZ (raw CSV)
     // SEQV/USUM/EpsEQV (tensor_components indices 19-21) aren't in the CSV --
@@ -1808,11 +1808,25 @@ void ansysWrapper::load_loadstep(int num)
     // reading out of bounds.
     const int total_columns = EpsEQV + 1; // 22
     QString path_to_file = tempDir.filePath(QString("ls_")+QString::number(num)+".csv");
+
+    // A failed read leaves no table behind: the callers index the averages
+    // (SX..SXZ), and an empty or stale table there read out of bounds - ANSYS
+    // ending with 0 / 8 but writing no results crashed calculateElasticProperties().
+    this->loadstep_results.clear();
+    this->loadstep_results_avg.clear();
+    this->loadstep_results_max.clear();
+    this->loadstep_results_min.clear();
+
     QFile file(path_to_file);
+    if (!file.exists() || file.size() == 0)
+    {
+        qCritical() << "ANSYS results missing or empty:" << path_to_file;
+        return false;
+    }
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
     {
         qCritical() << "Can not open file to read results. Path to file: " << path_to_file;
-        return;
+        return false;
     }
     int i = 0;
     QByteArray parts[num_columns]; // ID;X;Y;Z;UX;UY;UZ;SX;SY;SZ;SXY;SYZ;SXZ;EpsX;EpsY;EpsZ;EpsXY;EpsYZ;EpsXZ
@@ -1842,6 +1856,12 @@ void ansysWrapper::load_loadstep(int num)
         row[SEQV]   = float(vonMisesPipeline(s));
         row[USUM]   = float(std::sqrt(double(row[UX])*row[UX] + double(row[UY])*row[UY] + double(row[UZ])*row[UZ]));
         row[EpsEQV] = float(eqvStrainPipeline(e));
+    }
+
+    if (this->loadstep_results.empty())
+    {
+        qCritical() << "ANSYS results have no data rows:" << path_to_file;
+        return false;
     }
 
     this->loadstep_results_avg.clear();
@@ -1887,7 +1907,7 @@ void ansysWrapper::load_loadstep(int num)
     if (total_weight <= 0.0)
     {
         qCritical() << "load_loadstep: total_weight <= 0! Check the filtering or the CSV file.";
-        return;
+        return false;
     }
 
     for (int j = 0; j < total_columns; j++)
@@ -1978,6 +1998,7 @@ void ansysWrapper::load_loadstep(int num)
     // qDebug() << "  "<< min[SXY] << min[SY]  << min[SYZ];
     // qDebug() << "  "<< min[SXZ] << min[SYZ] << min[SZ];
     // qDebug() << "\n";
+    return true;
 }
 
 float ansysWrapper::scaleValue01(float val, int component)
@@ -2051,7 +2072,10 @@ ansysWrapper::ElasticProperties ansysWrapper::calculateElasticProperties()
 
     for (int k = 0; k < numSteps; ++k) {
         // Let's make sure that the data is loaded for the step k+1
-        this->load_loadstep(k + 1);
+        if (!this->load_loadstep(k + 1) || (int)this->loadstep_results_avg.size() <= SXZ) {
+            qCritical() << "Elastic properties: no results for load step" << (k + 1);
+            return res;
+        }
         auto& avg = this->loadstep_results_avg;     // Stresses (Sigma) - these are our ‘coefficients’
         auto& load = this->eps_as_loading[k];       // Deformations (Eps) - these are our ‘values’
 

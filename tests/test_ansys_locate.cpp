@@ -130,3 +130,49 @@ void TestAnsysLocate::testExitCodes()
     QVERIFY(runFakeAnsys("#!/bin/sh\nexit 8\n"));
     QVERIFY(!runFakeAnsys("#!/bin/sh\nexit 3\n"));
 }
+
+namespace {
+
+class ResultsWrapper : public ansysWrapper
+{
+public:
+    ResultsWrapper() : ansysWrapper(true) {}
+    QString resultFile(int n) const { return tempDir.filePath(QString("ls_%1.csv").arg(n)); }
+};
+
+} // namespace
+
+// ANSYS ends with 0 (success) but leaves no ls_<n>.csv: reading the results
+// indexed an empty table and the program died with SIGSEGV in
+// calculateElasticProperties() (BUG-022). Now every step's file is checked.
+void TestAnsysLocate::testMissingResultsAreAnError()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    qputenv("ANSYS252_DIR", root.path().toLocal8Bit());
+    QString exe;
+    ansysWrapper::locateAnsys(&exe);
+    writeExecutable(exe, "#!/bin/sh\nexit 0\n");   // "succeeds", writes nothing
+
+    ResultsWrapper wr;
+    QVERIFY(wr.run(QStringLiteral("/PREP7\nFINISH\n")));
+    wr.eps_as_loading = { { 1e-3f, 0, 0, 0, 0, 0 }, { 0, 1e-3f, 0, 0, 0, 0 } };
+
+    QVERIFY(!wr.load_loadstep(1));                   // no file
+    QVERIFY(wr.loadstep_results_avg.empty());
+    QVERIFY(!wr.calculateElasticProperties().isValid);
+
+    QFile empty(wr.resultFile(1));
+    QVERIFY(empty.open(QIODevice::WriteOnly));        // empty file
+    empty.close();
+    QVERIFY(!wr.load_loadstep(1));
+    QVERIFY(!wr.calculateElasticProperties().isValid);
+
+    QFile header(wr.resultFile(1));
+    QVERIFY(header.open(QIODevice::WriteOnly | QIODevice::Truncate));   // header, no rows
+    header.write("ID;X;Y;Z;UX;UY;UZ;SX;SY;SZ;SXY;SYZ;SXZ;EpsX;EpsY;EpsZ;EpsXY;EpsYZ;EpsXZ\n");
+    header.close();
+    QVERIFY(!wr.load_loadstep(1));
+    QVERIFY(wr.loadstep_results_avg.empty());
+    QVERIFY(!wr.calculateElasticProperties().isValid);
+}

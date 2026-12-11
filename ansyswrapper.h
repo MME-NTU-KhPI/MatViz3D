@@ -242,7 +242,7 @@ public:
     void prep7();
     void clearBC();
     void saveAll();
-    void load_loadstep(int num);
+    bool load_loadstep(int num);   // false: results file missing, empty or unreadable (logged)
 
     // Element-averaged S/EPTO, as a fix for the bias in load_loadstep()'s
     // node-weighted average (nodal S/EPTO is extrapolated-and-smoothed
