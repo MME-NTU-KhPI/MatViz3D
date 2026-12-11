@@ -21,6 +21,7 @@
 #include "test_cellstiffness.h"
 #include "test_requestcheck.h"
 #include "test_dlca.h"
+#include "test_voxelgrid.h"
 
 int main(int argc, char *argv[])
 {
@@ -98,6 +99,9 @@ int main(int argc, char *argv[])
 
     TestDlca testDlca;
     runSuite(&testDlca, "TestDlca");
+
+    TestVoxelGrid testVoxelGrid;
+    runSuite(&testVoxelGrid, "TestVoxelGrid");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {

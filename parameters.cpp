@@ -12,13 +12,11 @@
 
 Parameters* Parameters::m_instance = nullptr;
 
-int32_t*** Parameters::voxels = nullptr;
 std::shared_ptr<const VoxelGrid> Parameters::s_grid;
 
 void Parameters::setGrid(std::shared_ptr<const VoxelGrid> g)
 {
     s_grid = std::move(g);
-    voxels = s_grid ? s_grid->rows() : nullptr;
 }
 int Parameters::voxelUsers = 0;
 

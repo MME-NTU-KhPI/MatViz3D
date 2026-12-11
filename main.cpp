@@ -145,10 +145,14 @@ int main(int argc, char *argv[])
 
         MainWindowAlgorithmHandler handler;
         handler.runAlgorithm(Parameters::instance()->getAlgorithm());
+        // The structure just made, with its own edge (null when the run failed).
+        const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+        int32_t*** const gridVoxels = grid ? grid->rows() : nullptr;
+        const int gridSize = grid ? grid->size() : 0;
         if (!Parameters::csv_output.isEmpty()) {
             QString err;
-            if (!ExportController::writeVoxelsCSV(Parameters::csv_output, Parameters::voxels,
-                                                  Parameters::instance()->getSize(), &err)) {
+            if (!ExportController::writeVoxelsCSV(Parameters::csv_output, gridVoxels,
+                                                  gridSize, &err)) {
                 qCritical().noquote() << "CSV export failed:" << err;
                 return 1;
             }
@@ -162,8 +166,8 @@ int main(int argc, char *argv[])
                                  << QString::fromStdString(Parameters::printability.verdict);
             if (parser.isSet("output")) {
                 QString err;
-                if (!ExportController::writeGeometryHDF5(Parameters::filename, Parameters::voxels,
-                                                         Parameters::instance()->getSize(), &err))
+                if (!ExportController::writeGeometryHDF5(Parameters::filename, gridVoxels,
+                                                         gridSize, &err))
                     qCritical().noquote() << "HDF5 export failed:" << err;
             }
             return 3;
@@ -210,8 +214,8 @@ int main(int argc, char *argv[])
             // No solve requested: still persist the structure, so a
             // generation-only dataset run leaves a file behind.
             QString err;
-            if (!ExportController::writeGeometryHDF5(Parameters::filename, Parameters::voxels,
-                                                     Parameters::instance()->getSize(), &err)) {
+            if (!ExportController::writeGeometryHDF5(Parameters::filename, gridVoxels,
+                                                     gridSize, &err)) {
                 qCritical().noquote() << "HDF5 export failed:" << err;
                 return 1;
             }

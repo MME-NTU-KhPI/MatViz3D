@@ -1239,7 +1239,7 @@ void OpenGLWidgetQML::rebuildStreamlines()
     streamParams.palette   = colorMapPalette;
 
     // The worker captures only an immutable snapshot and a POD parameter struct:
-    // no GL singleton, no Parameters::voxels, no LoadStepManager. Per the
+    // no GL singleton, no Parameters::grid(), no LoadStepManager. Per the
     // threading convention in CLAUDE.md those are main-thread only.
     auto snap = tensorSnapshot;
     const StreamlineParams params = streamParams;

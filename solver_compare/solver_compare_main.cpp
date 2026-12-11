@@ -39,7 +39,7 @@
 
 #include "stressanalysis.h"       // ANSYS single-shot
 #include "stressanalysis_fft.h"   // FFT single-shot
-#include "parameters.h"           // Parameters::seed / voxels / etc.
+#include "parameters.h"           // Parameters::seed / working_directory / etc.
 #include "fft_solver_session.hpp" // FFTSolverSession (effective-C self-check)
 #include "stressresult.h"         // buildGrainOrientations, vonMisesPipeline
 
@@ -341,7 +341,6 @@ int main(int argc, char** argv)
     // ── wire up the globals both solvers read ───────────────────────────────
     Parameters::seed             = seed;
     Parameters::num_threads      = 1;
-    Parameters::voxels           = vox;
     Parameters::working_directory = QDir::currentPath() + "/solver_compare_work";
     QDir().mkpath(Parameters::working_directory);
     Parameters::instance()->setSize(N);
@@ -585,6 +584,5 @@ int main(int argc, char** argv)
     }
 
     delete3D(vox);
-    Parameters::voxels = nullptr;
     return 0;
 }

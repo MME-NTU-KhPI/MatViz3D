@@ -83,7 +83,10 @@ private:
     static std::string fullPath(const std::string& dataGroup, const std::string& dataSetName);
 };
 
-void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver = QString());
+/// cubeSize: the edge of the cube written in the same group (<= 0: the Size field, for
+/// metadata written without voxels).
+void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver = QString(),
+                                int cubeSize = 0);
 GeomMetadata readGeometryMetadataFromHDF5(HDF5Wrapper& hdf5, const std::string& prefix);
 bool applyGeometryMetadataToParameters(const GeomMetadata& meta);
 

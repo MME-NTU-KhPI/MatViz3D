@@ -306,9 +306,9 @@ void Hdf5ProjectController::pushTo3DView()
     // 1. Sync geometry (microstructure voxels & grain orientations) ONLY when
     //    geometry set changes or voxels are not yet uploaded into OpenGLWidgetQML.
     const bool needGeomSync = (m_syncedGeomIndex != m_currentGeomIndex)
-                           || (Parameters::voxels == nullptr)
+                           || !Parameters::grid()
                            || (ogl->getVoxels() == nullptr)
-                           || (Parameters::instance()->getSize() != m_cubeSize);
+                           || (Parameters::grid()->size() != m_cubeSize);
 
     if (needGeomSync) {
         int32_t*** vox = lsm.getVoxelPtr();

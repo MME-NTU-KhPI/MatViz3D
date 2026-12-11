@@ -229,13 +229,15 @@ void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)
 
 void MainWindowAlgorithmHandler::runStressCalculation()
 {
-    if (!Parameters::voxels) {
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         qCritical() << "No structure generated; nothing to solve";
         return;
     }
+    int32_t*** const voxels = grid->rows();
 
     Parameters* p = Parameters::instance();
-    const short   numCubes  = static_cast<short>(p->getSize());
+    const short   numCubes  = static_cast<short>(grid->size());
     const short   numPoints = static_cast<short>(p->getPoints());
     const QString solver    = p->getStressSolver();
     const bool    fft       = solver.compare("fft", Qt::CaseInsensitive) == 0;
@@ -243,8 +245,8 @@ void MainWindowAlgorithmHandler::runStressCalculation()
 
     if (p->getStressMode().compare("single", Qt::CaseInsensitive) == 0) {
         SingleShotResult r = fft
-                                 ? StressAnalysisFFT().solveSingleLoadCase(numCubes, numPoints, Parameters::voxels, eps)
-                                 : StressAnalysis().solveSingleLoadCase(numCubes, numPoints, Parameters::voxels, eps);
+                                 ? StressAnalysisFFT().solveSingleLoadCase(numCubes, numPoints, voxels, eps)
+                                 : StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, eps);
         if (!r.ok) {
             qCritical() << "Solve failed:" << r.errorMessage;
             return;
@@ -271,8 +273,8 @@ void MainWindowAlgorithmHandler::runStressCalculation()
         // auto-incrementing /<last_set>/ group) as dataset mode, so any
         // existing reader (e.g. h5py) doesn't need special-casing.
         StiffnessMatrixResult r = fft
-            ? StressAnalysisFFT().computeStiffnessMatrix(numCubes, numPoints, Parameters::voxels)
-            : StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, Parameters::voxels);
+            ? StressAnalysisFFT().computeStiffnessMatrix(numCubes, numPoints, voxels)
+            : StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels);
         if (!r.ok) {
             qCritical() << "Stiffness matrix computation failed:" << r.errorMessage;
             return;
@@ -298,10 +300,10 @@ void MainWindowAlgorithmHandler::runStressCalculation()
     if (fft) {
         StressAnalysisFFT sa;
         if (p->getNumRndLoads() > 0) sa.num_samples = p->getNumRndLoads();
-        sa.estimateStressWithFFT(numCubes, numPoints, Parameters::voxels);
+        sa.estimateStressWithFFT(numCubes, numPoints, voxels);
     } else {
         StressAnalysis sa;
         if (p->getNumRndLoads() > 0) sa.num_samples = p->getNumRndLoads();
-        sa.estimateStressWithANSYS(numCubes, numPoints, Parameters::voxels);
+        sa.estimateStressWithANSYS(numCubes, numPoints, voxels);
     }
 }

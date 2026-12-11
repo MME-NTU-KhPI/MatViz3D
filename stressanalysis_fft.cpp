@@ -405,7 +405,7 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numP
         qDebug() << "[StressAnalysisFFT] HDF5 prefix:" << QString::fromStdString(prefix);
 
         // dataset-level metadata (same keys as the ANSYS path)
-        hdf5.write(prefix, "voxels",    voxels ? voxels : Parameters::voxels, N);
+        hdf5.write(prefix, "voxels",    voxels, N);
         hdf5.write(prefix, "cubeSize",  N);
         hdf5.write(prefix, "numPoints", numPoints);
         hdf5.write(prefix, "local_cs",  session.local_cs());
@@ -414,7 +414,7 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, short int numP
         hdf5.write(prefix, "num_samples", num_samples);
         hdf5.write(prefix, "num_calib",   num_calib);
         hdf5.write(prefix, "strain_val",  float(strain_val));
-        saveGeometryMetadataToHDF5(hdf5, prefix, QStringLiteral("fft"));
+        saveGeometryMetadataToHDF5(hdf5, prefix, QStringLiteral("fft"), N);
 
         // per-load-step solve + write + yield extraction (streamed, low memory)
         for (size_t ls = 1; ls <= load_cases.size(); ++ls) {

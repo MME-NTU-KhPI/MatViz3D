@@ -1490,8 +1490,10 @@ bool ExportController::fetchVoxels(int32_t***& voxelsOut, int& numCubesOut)
         return false;
     }
 
-    voxelsOut   = ogl->getVoxels();
-    numCubesOut = Parameters::instance()->getSize();
+    // What the 3D view shows, with that grid's own edge (not the Size field).
+    const std::shared_ptr<const VoxelGrid> grid = ogl->grid();
+    voxelsOut   = grid ? grid->rows() : nullptr;
+    numCubesOut = grid ? grid->size() : 0;
 
     if (!voxelsOut || numCubesOut <= 0) {
         emit exportFailed(tr("No structure generated — press START first"));
@@ -1631,7 +1633,7 @@ bool ExportController::writeGeometryHDF5(const QString& path, int32_t*** voxels,
     hdf5.write(prefix, "cubeSize",  size);
     hdf5.write(prefix, "numPoints", Parameters::instance()->getPoints());
     hdf5.write(prefix, "seed",      int(Parameters::seed));
-    saveGeometryMetadataToHDF5(hdf5, prefix);
+    saveGeometryMetadataToHDF5(hdf5, prefix, QString(), size);
     qDebug().noquote() << "[HDF5] geometry written to" << fileName << "group" << QString::fromStdString(prefix);
     return true;
 }
@@ -1666,11 +1668,11 @@ void ExportController::exportToHDF5()
 
     std::string prefix = ("/" + QString::number(last_set)).toStdString();
 
-    if (Parameters::voxels)
+    if (const std::shared_ptr<const VoxelGrid> grid = Parameters::grid())
     {
-        const int size = Parameters::instance()->getSize();
+        const int size = grid->size();
         const int points = Parameters::instance()->getPoints();
-        hdf5Wrapper.write(prefix, "voxels", Parameters::voxels, size);
+        hdf5Wrapper.write(prefix, "voxels", grid->rows(), size);
         hdf5Wrapper.write(prefix, "cubeSize", size);
         hdf5Wrapper.write(prefix, "numPoints", points);
         hdf5Wrapper.write(prefix, "seed", int(Parameters::seed));
@@ -1686,7 +1688,7 @@ void ExportController::exportToHDF5()
                 hdf5Wrapper.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5Wrapper, prefix);
+        saveGeometryMetadataToHDF5(hdf5Wrapper, prefix, QString(), size);
     }
 
     if (StressAnalysisController* sa = StressAnalysisController::getInstance()) {

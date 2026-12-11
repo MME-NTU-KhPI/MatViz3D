@@ -42,8 +42,10 @@ void StatisticsController::setDeformStatMode(const QString& mode)
 
 void StatisticsController::analyze()
 {
-    int32_t*** voxels = Parameters::voxels;
-    const int  n      = Parameters::instance()->getSize();
+    // The grid's own edge: the Size field may already hold the next structure's size.
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    int32_t*** voxels = grid ? grid->rows() : nullptr;
+    const int  n      = grid ? grid->size() : 0;
 
     if (!voxels || n <= 0) {
         qWarning() << "StatisticsController::analyze: no voxel data";

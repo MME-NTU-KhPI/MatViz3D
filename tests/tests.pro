@@ -145,7 +145,8 @@ SOURCES += \
     ../cellstiffness_gpu.cpp \
     ../fft_gpu_solver.cpp \
     ../opencl_runtime.cpp \
-    test_dlca.cpp
+    test_dlca.cpp \
+    test_voxelgrid.cpp
 
 HEADERS += \
     test_polycrystall_seeding.h \
@@ -178,7 +179,9 @@ HEADERS += \
     ../cellstiffness_gpu.h \
     ../fft_gpu_solver.h \
     ../opencl_runtime.h \
-    test_dlca.h
+    test_dlca.h \
+    test_voxelgrid.h \
+    ../voxelgrid.h
 
 # The decoder weights the program ships (:/models/cell_decoder.bin)
 RESOURCES += ../models.qrc

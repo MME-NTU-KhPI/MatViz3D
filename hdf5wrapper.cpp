@@ -112,10 +112,10 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
     const std::string prefix = group.toStdString();
 
     // Persist geometry if voxels are available so the dataset has a valid geometry section
-    if (Parameters::voxels && Parameters::instance()->getSize() > 0) {
-        const int size = Parameters::instance()->getSize();
+    if (const std::shared_ptr<const VoxelGrid> grid = Parameters::grid()) {
+        const int size = grid->size();
         const int points = Parameters::instance()->getPoints();
-        hdf5.write(prefix, "voxels", Parameters::voxels, size);
+        hdf5.write(prefix, "voxels", grid->rows(), size);
         hdf5.write(prefix, "cubeSize", size);
         hdf5.write(prefix, "numPoints", points);
 
@@ -132,7 +132,7 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
                 hdf5.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5, prefix, solver);
+        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size());
     }
 
     std::vector<std::vector<float>> mat_S(6, std::vector<float>(6));
@@ -225,11 +225,12 @@ QString saveSingleShotResultToHDF5(const QString& filename,
     const QString     group  = "/" + QString::number(last_set);
     const std::string prefix = group.toStdString();
 
-    const int numCubes = Parameters::instance()->getSize();
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    const int numCubes = grid ? grid->size() : 0;
     const int numPoints = Parameters::instance()->getPoints();
 
-    if (Parameters::voxels && numCubes > 0) {
-        hdf5.write(prefix, "voxels",    Parameters::voxels, numCubes);
+    if (grid) {
+        hdf5.write(prefix, "voxels",    grid->rows(), numCubes);
         hdf5.write(prefix, "cubeSize",  numCubes);
         hdf5.write(prefix, "numPoints", numPoints);
         hdf5.write(prefix, "seed",      int(seed));
@@ -248,7 +249,7 @@ QString saveSingleShotResultToHDF5(const QString& filename,
                 hdf5.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5, prefix, solver);
+        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size());
     }
 
     const int total_columns = EpsEQV + 1; // 22
@@ -1012,18 +1013,20 @@ void HDF5Wrapper::update(const std::string& dataGroup, const std::string& dataSe
     H5Dclose(dataset);
 }
 
-void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver)
+void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver, int cubeSizeIn)
 {
     Parameters* p = Parameters::instance();
     if (!p) return;
 
     QString algo = p->getAlgorithm();
     if (algo.isEmpty()) algo = QStringLiteral("Voronoi");
+    // The edge of the cube written next to this metadata, not the Size field.
+    const int cubeSize = cubeSizeIn > 0 ? cubeSizeIn : p->getSize();
 
     // Top-level dataset identification
     hdf5.write(prefix, "algorithm", algo);
     hdf5.write(prefix, "seed",      int(p->getSeed()));
-    hdf5.write(prefix, "cubeSize",  p->getSize());
+    hdf5.write(prefix, "cubeSize",  cubeSize);
     hdf5.write(prefix, "numPoints", p->getPoints());
     if (!solver.isEmpty()) {
         hdf5.write(prefix, "solver", solver);
@@ -1033,7 +1036,7 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     const std::string geomGroup = prefix + "/geometry";
     hdf5.write(geomGroup, "algorithm",    algo);
     hdf5.write(geomGroup, "seed",         int(p->getSeed()));
-    hdf5.write(geomGroup, "cubeSize",     p->getSize());
+    hdf5.write(geomGroup, "cubeSize",     cubeSize);
     hdf5.write(geomGroup, "numPoints",    p->getPoints());
     hdf5.write(geomGroup, "points_mode",  p->getPointsMode());
     hdf5.write(geomGroup, "is_periodic",  p->getIsPeriodic() ? 1 : 0);
@@ -1049,7 +1052,7 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     QJsonObject rootObj;
     rootObj["algorithm"]    = algo;
     rootObj["seed"]         = static_cast<qint64>(p->getSeed());
-    rootObj["cubeSize"]     = p->getSize();
+    rootObj["cubeSize"]     = cubeSize;
     rootObj["numPoints"]    = p->getPoints();
     rootObj["points_mode"]  = p->getPointsMode();
     rootObj["is_periodic"]  = p->getIsPeriodic();
@@ -1058,7 +1061,7 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
 
     QJsonObject paramsObj;
     QString summaryStr = QString("%1 (Size: %2³, Points: %3, Seed: %4")
-        .arg(algo).arg(p->getSize()).arg(p->getPoints()).arg(p->getSeed());
+        .arg(algo).arg(cubeSize).arg(p->getPoints()).arg(p->getSeed());
 
     std::vector<ParamField> schema = AlgorithmFactory::instance().schemaFor(algo);
     for (const auto& f : schema) {

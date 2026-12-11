@@ -176,7 +176,7 @@ public:
         bool    pdfVector = false;
         bool    cellFrame = false;     ///< the twelve edges of the cell
     };
-    /// Render the current structure (Parameters::voxels) without a window
+    /// Render the current structure (Parameters::grid()) without a window
     /// and write it through the same pipeline as Save. False with `error`
     /// set when no GL context can be made or the file cannot be written.
     static bool headlessScreenshot(const HeadlessShot& shot, QString* error = nullptr);

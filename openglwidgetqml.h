@@ -52,6 +52,9 @@ public:
      */
     int32_t*** getVoxels();
 
+    /** The grid the view shows (null: none); its size() is the shown cube's edge. */
+    std::shared_ptr<const VoxelGrid> grid() const { return m_grid; }
+
     /**
      * Render the scene off-screen at `pixelSize` (a real render, not a rescale
      * of the on-screen texture) and hand the image to `done` on the receiver's

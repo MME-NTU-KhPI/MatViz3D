@@ -657,16 +657,12 @@ public:
     static Parameters* m_instance;
 
     /// The structure the program works on (null: none yet), with its own edge
-    /// (grid()->size(), which the Size field does not change). A worker takes a
-    /// copy of the pointer before it starts. setGrid() replaces it and points
-    /// the legacy view `voxels` at it; the old cube is freed when its last user
+    /// (grid()->size(), which the Size field does not change): every reader
+    /// takes the size from here. A worker takes a copy of the pointer before it
+    /// starts. setGrid() replaces it; the old cube is freed when its last user
     /// lets go. Main thread only.
     static std::shared_ptr<const VoxelGrid> grid() { return s_grid; }
     static void setGrid(std::shared_ptr<const VoxelGrid> g);
-
-    /// [x][y][z] view of grid() for code that still takes int32_t*** (null
-    /// without a grid). Set only by setGrid().
-    static int32_t*** voxels;
 
     /// The grid above is in use by something that keeps its pointer while the
     /// event loop runs: a structure generation (its own array is the grid, and it

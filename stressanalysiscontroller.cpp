@@ -114,8 +114,8 @@ void StressAnalysisController::setRunning(bool running)
 {
     if (m_isRunning == running) return;
     m_isRunning = running;
-    // The worker reads Parameters::voxels through the pointer it was given: the grid
-    // stays as it is until the solve is over (a cell opened meanwhile waits for it).
+    // The worker holds its own copy of Parameters::grid(); the program still keeps the
+    // shown structure as it is until the solve is over (a cell opened meanwhile waits for it).
     if (running) Parameters::acquireVoxels();
     else         Parameters::releaseVoxels();
     emit isRunningChanged();
@@ -330,7 +330,7 @@ void StressAnalysisController::pushResultToView()
     OpenGLWidgetQML* ogl = OpenGLWidgetQML::getInstance();
     if (!ogl) return;
 
-    const short numCubes = (short) Parameters::instance()->getSize();
+    const short numCubes = Parameters::grid() ? (short) Parameters::grid()->size() : 0;
 
     m_fieldComponentIndex = kDefaultComponentIndex;
     m_showDeformed = false;
@@ -385,7 +385,9 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
         setError(tr("A structure is being generated - run the solve when it is done"));
         return;
     }
-    if (!Parameters::voxels) {
+    // The worker keeps this grid alive whatever the program shows meanwhile.
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         setError(tr("No structure generated — press START first"));
         return;
     }
@@ -397,9 +399,8 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
     for (int i = 0; i < 6; ++i) m_lastEps[i] = eps.at(i).toDouble();
 
     const bool  ansys     = isAnsys(solver);
-    const short numCubes  = (short) Parameters::instance()->getSize();
+    const short numCubes  = (short) grid->size();
     const short numPoints = (short) Parameters::instance()->getPoints();
-    int32_t***  voxels    = Parameters::voxels;   // snapshot the pointer -- START is disabled while running
     std::array<double, 6> e;
     std::copy(std::begin(m_lastEps), std::end(m_lastEps), e.begin());
 
@@ -408,7 +409,8 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
     setRunning(true);
     const auto reportBackend = backendReporter();
 
-    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, e, reportBackend]() {
+    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, grid, e, reportBackend]() {
+        int32_t*** voxels = grid->rows();
         if (ansys)
             return StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, e.data());
 
@@ -484,15 +486,16 @@ void StressAnalysisController::runDataset(const QString& solver)
         setError(tr("A structure is being generated - run the solve when it is done"));
         return;
     }
-    if (!Parameters::voxels) {
+    // The worker keeps this grid alive whatever the program shows meanwhile.
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         setError(tr("No structure generated — press START first"));
         return;
     }
 
     const bool   ansys      = isAnsys(solver);
-    const short  numCubes   = (short) Parameters::instance()->getSize();
+    const short  numCubes   = (short) grid->size();
     const short  numPoints  = (short) Parameters::instance()->getPoints();
-    int32_t***   voxels     = Parameters::voxels;   // snapshot the pointer -- START is disabled while running
     const int    numSamples = m_numSamples;
     const int    numCalib   = m_numCalib;
     const double strainVal  = m_strainVal;
@@ -503,7 +506,8 @@ void StressAnalysisController::runDataset(const QString& solver)
     setRunning(true);
     const auto reportBackend = backendReporter();
 
-    QFuture<void> future = QtConcurrent::run([ansys, numCubes, numPoints, voxels, numSamples, numCalib, strainVal, reportBackend]() {
+    QFuture<void> future = QtConcurrent::run([ansys, numCubes, numPoints, grid, numSamples, numCalib, strainVal, reportBackend]() {
+        int32_t*** voxels = grid->rows();
         if (ansys) {
             StressAnalysis sa;
             sa.num_samples = numSamples;
@@ -554,15 +558,16 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
         setError(tr("A structure is being generated - run the solve when it is done"));
         return;
     }
-    if (!Parameters::voxels) {
+    // The worker keeps this grid alive whatever the program shows meanwhile.
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         setError(tr("No structure generated — press START first"));
         return;
     }
 
     const bool   ansys     = isAnsys(solver);
-    const short  numCubes  = (short) Parameters::instance()->getSize();
+    const short  numCubes  = (short) grid->size();
     const short  numPoints = (short) Parameters::instance()->getPoints();
-    int32_t***   voxels    = Parameters::voxels;   // snapshot the pointer -- START is disabled while running
     const double strainVal = m_strainVal;
 
     resetConvergence(!ansys, 6);
@@ -570,7 +575,8 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
     setRunning(true);
     const auto reportBackend = backendReporter();
 
-    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, strainVal, reportBackend]() {
+    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, grid, strainVal, reportBackend]() {
+        int32_t*** voxels = grid->rows();
         if (ansys)
             return StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels, strainVal);
 
@@ -698,7 +704,7 @@ bool StressAnalysisController::loadFromHDF5(const QString& filePath)
 
     if (lsm.hasLoadStepData()) {
         const auto& results = lsm.getLoadStepResults();
-        const int numCubes = (int)Parameters::instance()->getSize();
+        const int numCubes = Parameters::grid() ? Parameters::grid()->size() : 0;
         const size_t expectedVoxelCount = static_cast<size_t>(numCubes) * numCubes * numCubes;
         const bool isPerVoxel = (results.size() == expectedVoxelCount);
 
