@@ -464,7 +464,6 @@ void Parameters::resetDefaults()
 bool Parameters::processPointInput(const QString &text)
 {
     bool ok = false;
-    OpenGLWidgetQML *ogl = OpenGLWidgetQML::getInstance();
     const long long volume = static_cast<long long>(size) * size * size;
     long long count = 0;
 
@@ -496,9 +495,11 @@ bool Parameters::processPointInput(const QString &text)
         return false;
     }
 
+    // Only the number here. The palette used to be rebuilt on every keystroke
+    // (setNumColors on the GUI thread: ~1 s per 10 million colours, 10 s while
+    // typing "10" % of a 1000^3 cube); START sets it for the grains the
+    // structure really has, and setVoxels() grows it to the largest id.
     points = static_cast<int>(count);
-    if (ogl != nullptr)
-        ogl->setNumColors(points);
     qDebug() << "Calculated Points:" << points;
 
     emit initialConditionSelectionChanged();
