@@ -1,5 +1,6 @@
 #include "test_hdf5_geometry.h"
 #include "loadstepmanager.h"
+#include "hdf5wrapper.h"
 
 #include <hdf5.h>
 
@@ -112,4 +113,31 @@ void TestHdf5Geometry::testShortNumPointsTakesTheLargestId()
 
     QVERIFY(lsm.LoadFromHDF5(makeFile(dir, "big.h5", 6, 40000, 6, 6, 6)));
     QCOMPARE(lsm.getNumPoints(), 40000);   // an int count above 32767 reads back as written
+}
+
+// --output to a path that cannot be written gave exit code 0 and no file
+// (BUG-017): the writers log and go on, so the wrapper now says afterwards
+// whether it opened and whether every call succeeded.
+void TestHdf5Geometry::testWriteFailuresAreReported()
+{
+    {
+        HDF5Wrapper bad("/proc/matviz_forbidden.h5");
+        QVERIFY(!bad.isOpen());
+        QVERIFY(!bad.ok());
+        QVERIFY(!bad.flush());
+    }
+    QTemporaryDir dir;
+    const std::string path = dir.filePath("w.h5").toStdString();
+    {
+        HDF5Wrapper h(path);
+        QVERIFY(h.isOpen());
+        h.write("/1", "cubeSize", 4);
+        QVERIFY(h.ok());
+        QVERIFY(h.flush());
+        h.write("/1/cubeSize", "x", 1);   // a group where a dataset is: the write fails
+        QVERIFY(!h.ok());
+        QVERIFY(!h.flush());
+    }
+    HDF5Wrapper r(path, /*readOnly=*/true);
+    QCOMPARE(r.readInt("/1", "cubeSize"), 4);   // what was written before stays
 }

@@ -74,7 +74,17 @@ public:
 
     void update(const std::string& dataGroup, const std::string& dataSetName, int newValue);
 
+    // The writers above log a failure and go on; these say afterwards whether
+    // anything went wrong, so a caller can turn it into an error (BUG-017).
+    bool isOpen() const { return file >= 0; }
+    /// Open, and no HDF5 call has failed since (writes, groups, attributes).
+    bool ok() const { return file >= 0 && !m_failed; }
+    /// Pushes everything written to disk; false when that fails or ok() is false.
+    bool flush();
+
 private:
+    bool m_failed = false;
+    herr_t track(herr_t status) { if (status < 0) m_failed = true; return status; }
     // Initialised: the constructor returns early on an empty filename, and both
     // the destructor's H5Fclose and datasetExists()'s guard read this.
     hid_t file = -1;

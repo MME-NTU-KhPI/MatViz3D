@@ -12,6 +12,7 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QDebug>
+#include <QFile>
 #include <QElapsedTimer>
 #include <cmath>
 
@@ -317,8 +318,18 @@ bool MainWindowAlgorithmHandler::runStressCalculation()
     }
 
     // dataset mode -- writes HDF5 itself
-    qInfo() << "Results ->" << (Parameters::filename.length() ? Parameters::filename
-                                                              : QStringLiteral("current_ls.hdf5"));
+    const QString datasetFile = Parameters::filename.length() ? Parameters::filename
+                                                              : QStringLiteral("current_ls.hdf5");
+    qInfo() << "Results ->" << datasetFile;
+    // The dataset solvers return nothing: a run that failed, or whose file could
+    // not be written, is seen by the new group missing afterwards (BUG-017).
+    // Without --output the default file is replaced, so any group counts.
+    auto lastSet = [&datasetFile]() {
+        if (!QFile::exists(datasetFile)) return -1;
+        HDF5Wrapper h(datasetFile.toStdString(), /*readOnly=*/true);
+        return h.isOpen() ? h.readInt("/", "last_set") : -1;
+    };
+    const int setBefore = Parameters::filename.length() ? lastSet() : -1;
     if (fft) {
         StressAnalysisFFT sa;
         if (p->getNumRndLoads() > 0) sa.num_samples = p->getNumRndLoads();
@@ -327,6 +338,16 @@ bool MainWindowAlgorithmHandler::runStressCalculation()
         StressAnalysis sa;
         if (p->getNumRndLoads() > 0) sa.num_samples = p->getNumRndLoads();
         sa.estimateStressWithANSYS(numCubes, numPoints, voxels);
+    }
+    const int setAfter = lastSet();
+    bool written = setAfter >= 1 && setAfter > setBefore;
+    if (written) {
+        HDF5Wrapper h(datasetFile.toStdString(), /*readOnly=*/true);
+        written = h.datasetExists("/" + std::to_string(setAfter), "voxels");
+    }
+    if (!written) {
+        qCritical() << "Dataset run failed: no new result group in" << datasetFile << "(see the log above)";
+        return false;
     }
     return true;
 }

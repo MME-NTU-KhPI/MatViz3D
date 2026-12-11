@@ -1624,6 +1624,10 @@ bool ExportController::writeGeometryHDF5(const QString& path, int32_t*** voxels,
     }
 
     HDF5Wrapper hdf5(fileName.toStdString());
+    if (!hdf5.isOpen()) {
+        if (error) *error = QStringLiteral("cannot open or create ") + fileName;
+        return false;
+    }
     int last_set = hdf5.readInt("/", "last_set");
     if (last_set == -1) { last_set = 1; hdf5.write("/", "last_set", last_set); }
     else                { last_set += 1; hdf5.update("/", "last_set", last_set); }
@@ -1634,6 +1638,10 @@ bool ExportController::writeGeometryHDF5(const QString& path, int32_t*** voxels,
     hdf5.write(prefix, "numPoints", Parameters::instance()->getPoints());
     hdf5.write(prefix, "seed",      int(Parameters::seed));
     saveGeometryMetadataToHDF5(hdf5, prefix, QString(), size);
+    if (!hdf5.flush()) {
+        if (error) *error = QStringLiteral("writing ") + fileName + QStringLiteral(" failed (see the log)");
+        return false;
+    }
     qDebug().noquote() << "[HDF5] geometry written to" << fileName << "group" << QString::fromStdString(prefix);
     return true;
 }
