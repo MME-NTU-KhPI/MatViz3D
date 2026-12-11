@@ -42,6 +42,18 @@ public:
 
 private:
     RenderOpenGL** m_ownerSlot = nullptr;
+
+    // The setters above are called from the GUI thread while the render
+    // thread draws from the same members (BUG-013). They no longer touch those
+    // members: each queues the change, and the render thread applies the queue
+    // at the start of render() / renderOffscreen(), the only places that read
+    // them. A change with a key replaces a queued change with the same key
+    // (last value wins, so a hidden window does not pile up voxel copies);
+    // key -1 (the toggles) always appends.
+    QMutex m_pendingMutex;
+    std::vector<std::pair<int, std::function<void()>>> m_pending;
+    void post(int key, std::function<void()> change);
+    void applyPending();
     static void debugCallback(GLenum source, GLenum type, GLuint id, GLenum severity,
                                GLsizei length, const GLchar* message, const void* userParam);
     bool    m_svgExportRequested = false;
@@ -88,10 +100,10 @@ public:
     QOpenGLFramebufferObject* createFramebufferObject(const QSize &size) override;
     void updateVBO();
     void drawCornerAxes();
-    void setShowCornerAxes(bool show) { m_showCornerAxes = show; }
+    void setShowCornerAxes(bool show);
     // Theme background: the on-screen clear colour and what
     // CaptureBackground::Theme captures with.
-    void setBackgroundColor(const QColor& c) { bgColor = c; m_clearColor = c; }
+    void setBackgroundColor(const QColor& c);
     bool showCornerAxes() const { return m_showCornerAxes; }
 
     void setDevicePixelRatio(float dpr);
@@ -131,7 +143,7 @@ public:
 
     /// The twelve edges of the cell (the voxel cube's bounding box) as thin
     /// grey lines: where a porous cell ends shows even where it has no solid.
-    void setShowCellFrame(bool show) { showCellFrame = show; }
+    void setShowCellFrame(bool show);
 
     void requestSvgExport(const QString& path);  // GUI thread -> served next frame
 

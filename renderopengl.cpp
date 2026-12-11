@@ -109,6 +109,52 @@ void RenderOpenGL::ensureGL()
     initializeGL();
 }
 
+namespace {
+// Keys of RenderOpenGL::post(): one per setter whose last value wins.
+enum PendingKey {
+    kPendingVoxels = 1, kPendingDpr, kPendingGlyphs, kPendingShowGlyphs, kPendingStreamlines,
+    kPendingShowStreamlines, kPendingOpacity, kPendingShading, kPendingSize, kPendingRotations,
+    kPendingNumCubes, kPendingDistZoom, kPendingPan, kPendingWireFrame, kPendingOutlines,
+    kPendingOrientations, kPendingShowOrientations, kPendingSvgExport, kPendingCornerAxes,
+    kPendingBackground, kPendingCellFrame
+};
+} // namespace
+
+void RenderOpenGL::post(int key, std::function<void()> change)
+{
+    QMutexLocker lock(&m_pendingMutex);
+    if (key >= 0) {
+        for (auto& p : m_pending)
+            if (p.first == key) { p.second = std::move(change); return; }
+    }
+    m_pending.emplace_back(key, std::move(change));
+}
+
+void RenderOpenGL::applyPending()
+{
+    std::vector<std::pair<int, std::function<void()>>> changes;
+    {
+        QMutexLocker lock(&m_pendingMutex);
+        changes.swap(m_pending);
+    }
+    for (auto& c : changes) c.second();
+}
+
+void RenderOpenGL::setShowCornerAxes(bool show)
+{
+    post(kPendingCornerAxes, [this, show]() { m_showCornerAxes = show; });
+}
+
+void RenderOpenGL::setBackgroundColor(const QColor& c)
+{
+    post(kPendingBackground, [this, c]() { bgColor = c; m_clearColor = c; });
+}
+
+void RenderOpenGL::setShowCellFrame(bool show)
+{
+    post(kPendingCellFrame, [this, show]() { showCellFrame = show; });
+}
+
 void RenderOpenGL::render()
 {
     QOpenGLContext *ctx = QOpenGLContext::currentContext();
@@ -117,6 +163,7 @@ void RenderOpenGL::render()
         return;
     }
     ensureGL();
+    applyPending();   // the GUI thread's changes since the last frame (BUG-013)
     serveCaptureRequest();
     this->paintGL();
     update();
@@ -162,6 +209,7 @@ QImage RenderOpenGL::renderOffscreen(QSize size, CaptureBackground background)
     QOpenGLContext* ctx = QOpenGLContext::currentContext();
     if (!ctx || size.isEmpty()) return QImage();
     ensureGL();   // a headless renderer has not drawn a frame yet
+    applyPending();   // a headless renderer is configured and drawn on one thread
     QOpenGLFunctions* f = ctx->functions();
 
     // -- Size and sample count the driver can actually give --------------
@@ -269,8 +317,11 @@ QOpenGLFramebufferObject* RenderOpenGL::createFramebufferObject(const QSize &siz
 
 void RenderOpenGL::updateVoxelData(std::vector<Voxel>& voxelScene)
 {
-    this->voxelScene = voxelScene;
-    isVBOupdateRequired = true;
+    auto data = std::make_shared<std::vector<Voxel>>(voxelScene);
+    post(kPendingVoxels, [this, data]() {
+        this->voxelScene = std::move(*data);
+        isVBOupdateRequired = true;
+    });
 }
 
 RenderOpenGL::~RenderOpenGL()
@@ -330,7 +381,7 @@ void inline RenderOpenGL::initLights()
 
 void RenderOpenGL::setDevicePixelRatio(float dpr)
 {
-    m_dpr = dpr;
+    post(kPendingDpr, [this, dpr]() { m_dpr = dpr; });
 }
 
 
@@ -567,8 +618,10 @@ void RenderOpenGL::drawAxis()
 
 void RenderOpenGL::requestSvgExport(const QString& path)
 {
-    m_svgExportPath = path;        // remembered until the next paintGL
-    m_svgExportRequested = true;   // same idiom as isVBOupdateRequired
+    post(kPendingSvgExport, [this, path]() {
+        m_svgExportPath = path;        // remembered until the next paintGL
+        m_svgExportRequested = true;   // same idiom as isVBOupdateRequired
+    });
     update();                      // force a frame so the request is served
 }
 
@@ -959,38 +1012,48 @@ void RenderOpenGL::drawIndexedMesh(IndexedMesh& m)
 
 void RenderOpenGL::updateGlyphMesh(std::vector<Voxel> verts, std::vector<uint32_t> indices)
 {
-    glyphMesh.verts   = std::move(verts);
-    glyphMesh.indices = std::move(indices);
-    glyphMesh.dirty   = true;
+    auto v = std::make_shared<std::vector<Voxel>>(std::move(verts));
+    auto i = std::make_shared<std::vector<uint32_t>>(std::move(indices));
+    post(kPendingGlyphs, [this, v, i]() {
+        glyphMesh.verts   = std::move(*v);
+        glyphMesh.indices = std::move(*i);
+        glyphMesh.dirty   = true;
+    });
 }
 
 void RenderOpenGL::setShowGlyphs(bool show)
 {
-    showGlyphs = show;
+    post(kPendingShowGlyphs, [this, show]() { showGlyphs = show; });
 }
 
 void RenderOpenGL::updateStreamlineMesh(std::vector<Voxel> verts, std::vector<uint32_t> indices)
 {
-    streamMesh.verts   = std::move(verts);
-    streamMesh.indices = std::move(indices);
-    streamMesh.dirty   = true;
+    auto v = std::make_shared<std::vector<Voxel>>(std::move(verts));
+    auto i = std::make_shared<std::vector<uint32_t>>(std::move(indices));
+    post(kPendingStreamlines, [this, v, i]() {
+        streamMesh.verts   = std::move(*v);
+        streamMesh.indices = std::move(*i);
+        streamMesh.dirty   = true;
+    });
 }
 
 void RenderOpenGL::setShowStreamlines(bool show)
 {
-    showStreamlines = show;
+    post(kPendingShowStreamlines, [this, show]() { showStreamlines = show; });
 }
 
 void RenderOpenGL::setVoxelOpacity(float opacity)
 {
-    voxelOpacity = std::clamp(opacity, 0.0f, 1.0f);
+    post(kPendingOpacity, [this, opacity]() { voxelOpacity = std::clamp(opacity, 0.0f, 1.0f); });
 }
 
 void RenderOpenGL::setShading(int model, float ao, float cue)
 {
-    shadingModel = (model == 1) ? 1 : 0;
-    aoStrength   = std::clamp(ao, 0.0f, 1.0f);
-    depthCue     = std::clamp(cue, 0.0f, 1.0f);
+    post(kPendingShading, [this, model, ao, cue]() {
+        shadingModel = (model == 1) ? 1 : 0;
+        aoStrength   = std::clamp(ao, 0.0f, 1.0f);
+        depthCue     = std::clamp(cue, 0.0f, 1.0f);
+    });
     update();
 }
 
@@ -1203,47 +1266,57 @@ void RenderOpenGL::paintGL()
 
 void RenderOpenGL::resizeGL(int width, int height)
 {
-    this->width  = width;
-    this->height = height;
     // No glViewport here: this is called from the GUI thread and from
     // createRenderer(), outside Qt Quick's frame. QQuickFramebufferObject sets
     // the viewport to the FBO before every render(), renderOffscreen() its own.
-    updateProjection();  // replaces the old inline projection code
+    post(kPendingSize, [this, width, height]() {
+        this->width  = width;
+        this->height = height;
+        updateProjection();  // replaces the old inline projection code
+    });
 }
 
 void RenderOpenGL::setRotations(int xRot, int yRot, int zRot)
 {
-    this->xRot = xRot;
-    this->yRot = yRot;
-    this->zRot = zRot;
+    post(kPendingRotations, [this, xRot, yRot, zRot]() {
+        this->xRot = xRot;
+        this->yRot = yRot;
+        this->zRot = zRot;
+    });
     update();
 }
 
 void RenderOpenGL::setNumCubes(int numCubes)
 {
-    this->numCubes = numCubes;
-    updateProjection();
+    post(kPendingNumCubes, [this, numCubes]() {
+        this->numCubes = numCubes;
+        updateProjection();
+    });
     update();
 }
 
 void RenderOpenGL::setDistZoomFactor(float distance, float zoomFactor)
 {
-    this->distance = distance;
-    this->zoomFactor = zoomFactor;
-    updateProjection();
+    post(kPendingDistZoom, [this, distance, zoomFactor]() {
+        this->distance = distance;
+        this->zoomFactor = zoomFactor;
+        updateProjection();
+    });
     update();
 }
 
 void RenderOpenGL::setPan(float panX, float panY)
 {
-    this->panX = panX;
-    this->panY = panY;
+    post(kPendingPan, [this, panX, panY]() {
+        this->panX = panX;
+        this->panY = panY;
+    });
     update();
 }
 
 void RenderOpenGL::setPlotWireFrame(bool status)
 {
-    plotWireFrame = status;
+    post(kPendingWireFrame, [this, status]() { plotWireFrame = status; });
 }
 
 void RenderOpenGL::drawCellFrame(const QMatrix4x4& mvp)
@@ -1280,8 +1353,10 @@ void RenderOpenGL::drawCellFrame(const QMatrix4x4& mvp)
 
 void RenderOpenGL::setOutlines(int kind, float widthPx)
 {
-    outlineKind  = (kind == 1) ? 1 : 2;
-    outlineWidth = std::clamp(widthPx, 0.25f, 8.0f);
+    post(kPendingOutlines, [this, kind, widthPx]() {
+        outlineKind  = (kind == 1) ? 1 : 2;
+        outlineWidth = std::clamp(widthPx, 0.25f, 8.0f);
+    });
 }
 
 float RenderOpenGL::lineScale() const
@@ -1346,23 +1421,25 @@ void RenderOpenGL::drawThickLines(const std::vector<float>& verts, const std::ve
 
 void RenderOpenGL::toggleDebugMode()
 {
-    debugMode = (debugMode + 1) % 4;
-    if (debugMode)
-        this->createTestScene();
-    else
-        voxelScene.clear();
+    post(-1, [this]() {
+        debugMode = (debugMode + 1) % 4;
+        if (debugMode)
+            this->createTestScene();
+        else
+            voxelScene.clear();
+    });
     update();
 }
 
 void RenderOpenGL::toggleFaceCulling()
 {
-    enableFaceCulling = !enableFaceCulling;
+    post(-1, [this]() { enableFaceCulling = !enableFaceCulling; });
     update();
 }
 
 void RenderOpenGL::toggleDepthTest()
 {
-    enableDepthTest = !enableDepthTest;
+    post(-1, [this]() { enableDepthTest = !enableDepthTest; });
     update();
 }
 
@@ -1457,15 +1534,20 @@ void RenderOpenGL::updateOrientationData(const std::vector<float>& verts,
                                          const std::vector<float>& colors,
                                          const std::vector<float>& normals)
 {
-    orientationVerts   = verts;
-    orientationColors  = colors;
-    orientationNormals = normals;
-    orientationVBOdirty = true;
+    auto v = std::make_shared<std::vector<float>>(verts);
+    auto c = std::make_shared<std::vector<float>>(colors);
+    auto n = std::make_shared<std::vector<float>>(normals);
+    post(kPendingOrientations, [this, v, c, n]() {
+        orientationVerts   = std::move(*v);
+        orientationColors  = std::move(*c);
+        orientationNormals = std::move(*n);
+        orientationVBOdirty = true;
+    });
 }
 
 void RenderOpenGL::setShowOrientations(bool show)
 {
-    showOrientations = show;
+    post(kPendingShowOrientations, [this, show]() { showOrientations = show; });
     update();
 }
 
