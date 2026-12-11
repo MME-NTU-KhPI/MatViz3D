@@ -26,6 +26,7 @@
 #include "test_param_panel.h"
 #include "test_ansys_locate.h"
 #include "test_ansys_mesh.h"
+#include "test_hdf5_geometry.h"
 
 int main(int argc, char *argv[])
 {
@@ -118,6 +119,9 @@ int main(int argc, char *argv[])
 
     TestAnsysMesh testAnsysMesh;
     runSuite(&testAnsysMesh, "TestAnsysMesh");
+
+    TestHdf5Geometry testHdf5Geometry;
+    runSuite(&testHdf5Geometry, "TestHdf5Geometry");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {

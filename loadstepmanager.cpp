@@ -1,4 +1,5 @@
 #include "loadstepmanager.h"
+#include "voxelgrid.h"
 #include "hdf5wrapper.h"
 #include "parent_algorithm.h"
 #include <QFile>
@@ -258,6 +259,41 @@ bool LoadStepManager::LoadGeomSet(int geom_set_num, HDF5Wrapper& hdf5)
         this->voxels_vector = hdf5.readVoxels(vox_group, "voxels");
         if (this->cubeSize <= 0 && !this->voxels_vector.empty()) {
             this->cubeSize = static_cast<int>(this->voxels_vector.size());
+        }
+
+        // The copy below runs to cubeSize along all three axes. cubeSize is a
+        // separate scalar and the dataset is whatever shape the file holds: a
+        // cubeSize larger than the dataset read past its end (crash), a
+        // non-cubic one read garbage. Negative ids index the solvers' tables.
+        QString refused;
+        const size_t d0 = voxels_vector.size();
+        const size_t d1 = d0 ? voxels_vector[0].size() : 0;
+        const size_t d2 = d1 ? voxels_vector[0][0].size() : 0;
+        if (d0 > 0 && (d0 != d1 || d1 != d2))
+            refused = QString("the voxels dataset is %1 x %2 x %3, not a cube").arg(d0).arg(d1).arg(d2);
+        else if (d0 > 0 && static_cast<size_t>(cubeSize) != d0)
+            refused = QString("cubeSize %1 does not match the %2^3 voxels dataset").arg(cubeSize).arg(d0);
+        else if (cubeSize > VoxelGrid::kMaxSize)
+            refused = QString("cube size %1 is above the largest cube the program builds (%2)")
+                          .arg(cubeSize).arg(VoxelGrid::kMaxSize);
+        for (size_t i = 0; refused.isEmpty() && i < d0; ++i)
+            for (size_t j = 0; refused.isEmpty() && j < d0; ++j)
+                for (size_t k = 0; k < d0; ++k)
+                    if (voxels_vector[i][j][k] < 0) {
+                        refused = QString("negative grain id %1 at (%2, %3, %4)")
+                                      .arg(voxels_vector[i][j][k]).arg(i).arg(j).arg(k);
+                        break;
+                    }
+        if (!refused.isEmpty()) {
+            qCritical().noquote() << "HDF5 geometry set" << geom_set_num << "refused:" << refused;
+            voxels_vector.clear();
+            if (voxels) {
+                Parent_Algorithm::Delete3D<int32_t>(this->voxels);
+                voxels = nullptr;
+            }
+            cubeSize = 0;
+            m_isValid = false;
+            return false;
         }
 
         if (voxels)
