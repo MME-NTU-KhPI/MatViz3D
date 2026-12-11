@@ -116,3 +116,7 @@ models/cell_decoder_*.bin
 # Python byte code and macOS folder files
 __pycache__/
 .DS_Store
+
+# audit artifacts (bug hunt: reports, harness, scratch build)
+audit/
+build-audit/
