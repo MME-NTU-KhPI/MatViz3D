@@ -148,6 +148,7 @@ SOURCES += \
     test_dlca.cpp \
     test_voxelgrid.cpp \
     test_points_input.cpp \
+    test_param_panel.cpp \
     ../schemacontroller.cpp
 
 HEADERS += \
@@ -184,6 +185,7 @@ HEADERS += \
     test_dlca.h \
     test_voxelgrid.h \
     test_points_input.h \
+    test_param_panel.h \
     ../schemacontroller.h \
     ../voxelgrid.h
 

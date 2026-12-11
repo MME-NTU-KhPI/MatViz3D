@@ -431,7 +431,7 @@ void DLCA::Generate_To_End()
 static std::vector<ParamField> dlcaSchema()
 {
     std::vector<ParamField> s = {
-        { "size",   "Cube size", ParamField::Int, 10, 1, 500, {}, "main" },
+        { "size",   "Cube size", ParamField::Int, 10, 1, 1000, {}, "main" },
         { "points", "Points",    ParamField::PointsMode, 10, 1, 100000,
          { "Size", "Concentration" }, "main" },
     };

@@ -64,13 +64,25 @@ Column {
                             Component {
                                 id: numberDelegate
                                 PlaceholderInput {
+                                    id: numberInput
                                     initialValue: String(f.defValue)
                                     placeholderText: String(f.defValue)
+                                    invalidHint: (f.type === 0 ? "Whole number " : "Number ")
+                                                 + (f.minValue !== undefined && f.maxValue !== undefined
+                                                    ? f.minValue + " .. " + f.maxValue : "")
+                                    // Applied only when the whole text is a
+                                    // number of the field's type inside the
+                                    // schema's range ("0,3" reads as 0.3);
+                                    // anything else is shown in red and left out.
                                     onTextChanged: (text) => {
-                                        if (text !== "") {
-                                            var val = (f.type === 0) ? parseInt(text, 10) : parseFloat(text)
-                                            schemaController.applyValue(f.key, val, f.invokeMethod)
+                                        if (text === "") {
+                                            numberInput.invalid = false
+                                            return
                                         }
+                                        var val = schemaController.parseNumber(text, f.type, f.minValue, f.maxValue)
+                                        numberInput.invalid = (val === undefined)
+                                        if (!numberInput.invalid)
+                                            schemaController.applyValue(f.key, val, f.invokeMethod)
                                     }
                                 }
                             }
@@ -195,9 +207,12 @@ Column {
                                                 id: pointsInput
                                                 initialValue: String(f.defValue)
                                                 placeholderText: String(f.defValue)
+                                                invalidHint: Parameters.pointsMode === "density"
+                                                             ? "Concentration in (0, 100] % of the cube"
+                                                             : "Whole number 1 .. Cube size³"
                                                 onTextChanged: (text) => {
-                                                    if (text !== "")
-                                                        Parameters.processPointInput(text)
+                                                    pointsInput.invalid = (text !== "")
+                                                                          && !Parameters.processPointInput(text)
                                                 }
                                             }
                                         }

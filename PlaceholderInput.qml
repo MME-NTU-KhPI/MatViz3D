@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import theme 1.0
 
 Item {
@@ -12,6 +13,14 @@ Item {
 
     property string initialValue: ""
 
+    // Set by the owner when the typed text was refused (not a number, out of
+    // range): the frame turns red and invalidHint shows while editing.
+    property bool invalid: false
+    property string invalidHint: ""
+
+    ToolTip.visible: invalid && invalidHint !== "" && textInput.activeFocus
+    ToolTip.text: invalidHint
+
     // textChanged is raised for what the user types only. Text put in from code
     // (the initial value when the panel is rebuilt, setText) shows a value the
     // program already holds; applying it again went through a lossy round trip
@@ -19,6 +28,7 @@ Item {
     property bool _settingFromCode: false
 
     function _putText(t) {
+        invalid = false
         _settingFromCode = true
         textInput.text = t
         _settingFromCode = false
@@ -46,7 +56,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: Theme.c("#282828")
-        border.color: textInput.activeFocus ? "#00897b" : Theme.c("#969696")
+        border.color: root.invalid ? "#e53935" : (textInput.activeFocus ? "#00897b" : Theme.c("#969696"))
         border.width: 1
         radius: 11
 

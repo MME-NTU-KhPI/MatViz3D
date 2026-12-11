@@ -583,7 +583,7 @@ static std::vector<ParamField> voronoiSchema()
     // Deliberately not baseAlgorithmSchema(): Voronoi has no nucleation wave,
     // so the wave coefficient/spread fields would be dead controls.
     std::vector<ParamField> s = {
-        { "size",        "Cube size",     ParamField::Int,    10,  1, 500,    {}, "main" },
+        { "size",        "Cube size",     ParamField::Int,    10,  1, 1000,    {}, "main" },
         { "points",      "Points",        ParamField::PointsMode, 10, 1, 100000,
          { "Size", "Concentration" }, "main" },
 

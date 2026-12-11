@@ -2879,7 +2879,7 @@ static std::vector<ParamField> latticeSchema()
     // No baseAlgorithmSchema(): a lattice has neither nucleation seeds nor a
     // wave; its "points" are the cells and the density.
     std::vector<ParamField> s = {
-        { "size", "Cube size", ParamField::Int, 48, 4, 500, {}, "main" },
+        { "size", "Cube size", ParamField::Int, 48, 4, 1000, {}, "main" },
 
         { "lattice_family", "Cell family", ParamField::Enum,
           latticeFamilyLabel(LatticeFamily::GyroidSheet), {}, {},

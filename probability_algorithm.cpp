@@ -926,7 +926,7 @@ void Probability_Algorithm::writeHistoryToCSV(const QString& dirPath) const
 static std::vector<ParamField> probabilitySchema()
 {
     std::vector<ParamField> s = {
-        { "size",        "Cube size",     ParamField::Int,        10, 1, 500, {}, "main" },
+        { "size",        "Cube size",     ParamField::Int,        10, 1, 1000, {}, "main" },
         { "points",      "Points",        ParamField::PointsMode, 10, 1, 100000,
          { "Size", "Concentration" }, "main" },
         { "is_periodic", "Periodic cell", ParamField::Bool,       true, {}, {}, {}, "main" },

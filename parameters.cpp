@@ -473,7 +473,7 @@ bool Parameters::processPointInput(const QString &text)
     }
     else if (getPointsMode() == "density")
     {
-        const double concentration = text.trimmed().toDouble(&ok);
+        const double concentration = text.trimmed().replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&ok);
         ok = ok && std::isfinite(concentration) && concentration > 0.0 && concentration <= 100.0;
         // Rounded, not truncated: pointsDisplayValue() converts the other
         // way, and truncation made a count lose a point on every trip

@@ -43,6 +43,8 @@ void TestPointsInput::testCountInRangeTaken()
     QCOMPARE(p->getPoints(), 1000);
     QVERIFY(p->processPointInput("0.1"));
     QCOMPARE(p->getPoints(), 1);
+    QVERIFY(p->processPointInput("2,5"));      // decimal comma, as typed in a ru/uk locale
+    QCOMPARE(p->getPoints(), 25);
 }
 
 // Typed into the field these threw std::length_error out of the palette

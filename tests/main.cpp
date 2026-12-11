@@ -23,6 +23,7 @@
 #include "test_dlca.h"
 #include "test_voxelgrid.h"
 #include "test_points_input.h"
+#include "test_param_panel.h"
 
 int main(int argc, char *argv[])
 {
@@ -106,6 +107,9 @@ int main(int argc, char *argv[])
 
     TestPointsInput testPointsInput;
     runSuite(&testPointsInput, "TestPointsInput");
+
+    TestParamPanel testParamPanel;
+    runSuite(&testParamPanel, "TestParamPanel");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {

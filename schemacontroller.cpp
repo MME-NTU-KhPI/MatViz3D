@@ -3,6 +3,8 @@
 #include "dbmanager.h"
 #include "parameters.h"
 #include <QDebug>
+#include <cmath>
+#include <limits>
 
 SchemaController::SchemaController(QObject* parent)
     : QObject(parent)
@@ -13,6 +15,38 @@ void SchemaController::onAlgorithmSelected(const QString& name)
 {
     m_schema = AlgorithmFactory::instance().schemaFor(name);
     emit schemaChanged();
+}
+
+QVariant SchemaController::parseNumber(const QString& text, int type,
+                                       const QVariant& minValue,
+                                       const QVariant& maxValue) const
+{
+    // parseInt / parseFloat in QML took "12abc" as 12, "1e9" as 1, "0,3" as 0
+    // and "abc" as NaN, and nothing looked at the schema's range.
+    QString s = text.trimmed();
+    bool ok = false;
+    double v = 0.0;
+    if (type == ParamField::Int) {
+        const qlonglong n = s.toLongLong(&ok);
+        ok = ok && n >= std::numeric_limits<int>::min() && n <= std::numeric_limits<int>::max();
+        v = static_cast<double>(n);
+    } else if (type == ParamField::Double) {
+        s.replace(QLatin1Char(','), QLatin1Char('.'));
+        v = s.toDouble(&ok);
+        ok = ok && std::isfinite(v);
+    }
+    if (!ok)
+        return {};
+
+    bool hasMin = false, hasMax = false;
+    const double lo = minValue.isValid() ? minValue.toDouble(&hasMin) : 0.0;
+    const double hi = maxValue.isValid() ? maxValue.toDouble(&hasMax) : 0.0;
+    if ((hasMin && v < lo) || (hasMax && v > hi))
+        return {};
+
+    if (type == ParamField::Int)
+        return QVariant(static_cast<int>(v));
+    return QVariant(v);
 }
 
 QStringList SchemaController::algorithmNames() const
