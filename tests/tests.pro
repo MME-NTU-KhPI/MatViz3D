@@ -153,6 +153,7 @@ SOURCES += \
     test_ansys_mesh.cpp \
     test_hdf5_geometry.cpp \
     test_numeric_locale.cpp \
+    test_material_db.cpp \
     ../schemacontroller.cpp
 
 HEADERS += \
@@ -195,6 +196,7 @@ HEADERS += \
     test_ansys_mesh.h \
     test_hdf5_geometry.h \
     test_numeric_locale.h \
+    test_material_db.h \
     ../schemacontroller.h \
     ../voxelgrid.h
 

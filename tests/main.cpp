@@ -28,6 +28,7 @@
 #include "test_ansys_mesh.h"
 #include "test_hdf5_geometry.h"
 #include "test_numeric_locale.h"
+#include "test_material_db.h"
 #include "numericlocale.h"
 
 int main(int argc, char *argv[])
@@ -129,6 +130,9 @@ int main(int argc, char *argv[])
 
     TestNumericLocale testNumericLocale;
     runSuite(&testNumericLocale, "TestNumericLocale");
+
+    TestMaterialDb testMaterialDb;
+    runSuite(&testMaterialDb, "TestMaterialDb");
 
     std::cout << "\n=======================================================\n";
     if (totalFailures == 0) {
