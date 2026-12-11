@@ -31,7 +31,10 @@ class OpenGLWidgetQML : public QQuickFramebufferObject {
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
 
 protected:
-    static RenderOpenGL* m_render;
+    // The renderer the scene graph made for this item. Qt owns and deletes it
+    // (with the FBO node); its destructor clears this pointer (BUG-014).
+    // Per item: the headless screenshot builds a second OpenGLWidgetQML.
+    mutable RenderOpenGL* m_render = nullptr;
     static OpenGLWidgetQML* instance;
 public:
     explicit OpenGLWidgetQML(QQuickItem *parent = nullptr);

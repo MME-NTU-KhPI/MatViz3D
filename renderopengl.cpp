@@ -275,6 +275,8 @@ void RenderOpenGL::updateVoxelData(std::vector<Voxel>& voxelScene)
 
 RenderOpenGL::~RenderOpenGL()
 {
+    if (m_ownerSlot && *m_ownerSlot == this)
+        *m_ownerSlot = nullptr;
     QOpenGLContext *context = QOpenGLContext::currentContext();
     if (context && context->isValid()) {
         QOpenGLExtraFunctions *ef = context->extraFunctions();

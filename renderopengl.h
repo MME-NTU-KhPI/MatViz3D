@@ -24,6 +24,10 @@
 class RenderOpenGL : public QQuickFramebufferObject::Renderer, protected QOpenGLFunctions, public QObject
 {
 public:
+    /// Where the owning item keeps its pointer to this renderer; the
+    /// destructor clears it, since Qt deletes the renderer (BUG-014).
+    void setOwnerSlot(RenderOpenGL** slot) { m_ownerSlot = slot; }
+
     /// The interleaved vertex layout now lives in glvertex.hpp so that geometry
     /// builders (tensor glyphs, streamline tubes, elastic surfaces) can name it
     /// without including this renderer. Kept as a member alias so every
@@ -37,6 +41,7 @@ public:
 
 
 private:
+    RenderOpenGL** m_ownerSlot = nullptr;
     static void debugCallback(GLenum source, GLenum type, GLuint id, GLenum severity,
                                GLsizei length, const GLchar* message, const void* userParam);
     bool    m_svgExportRequested = false;
