@@ -13,7 +13,8 @@ public:
     explicit MainWindowAlgorithmHandler(QObject *parent = nullptr);
 
     bool validateParameters();
-    /// False when nothing was generated (invalid parameters, unknown algorithm, no memory).
+    /// False when nothing was generated (invalid parameters, unknown algorithm, no memory,
+    /// or the last window was closed during an animation).
     bool runAlgorithm(const QString& algorithmName);
     void logExecutionTime(clock_t start_time);
     void setAlgorithmFlags(Parent_Algorithm& algorithm);

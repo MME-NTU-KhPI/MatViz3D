@@ -205,10 +205,20 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     auto start = std::chrono::high_resolution_clock::now();
 
+    // Closing the last window during an animation (BUG-010): updateScene()
+    // runs the close and Qt then quits the event loop, but only after this
+    // loop returns, and the loop went on to the last step with no window
+    // left. Stop at the next step instead.
+    bool windowClosed = false;
+    QMetaObject::Connection onLastClosed;
+    if (auto* gui = qobject_cast<QGuiApplication*>(QCoreApplication::instance()))
+        onLastClosed = QObject::connect(gui, &QGuiApplication::lastWindowClosed,
+                                        [&windowClosed] { windowClosed = true; });
+
     if( params.getIsAnimation() )
     {
         updateScene();
-        while(!algorithm.getDone())
+        while(!algorithm.getDone() && !windowClosed)
         {
             algorithm.Next_Iteration();
             updateScene();
@@ -217,6 +227,13 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     else
     {
         algorithm.Generate_To_End();
+    }
+    QObject::disconnect(onLastClosed);
+
+    if (windowClosed) {
+        qInfo().noquote() << QString("[%1] Structure generation stopped: the window was closed").arg(algorithmName);
+        algorithm.CleanUp();
+        return false;
     }
 
     auto end = std::chrono::high_resolution_clock::now();
