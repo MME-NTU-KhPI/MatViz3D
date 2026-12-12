@@ -215,6 +215,15 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
         onLastClosed = QObject::connect(gui, &QGuiApplication::lastWindowClosed,
                                         [&windowClosed] { windowClosed = true; });
 
+    if (params.getIsGifRecording()) {
+        qWarning().noquote() << QString("[GIF] %1: recording is on, but GIF export is not implemented "
+                                        "in this build; no frames are captured and no .gif file is written%2")
+                                    .arg(algorithmName,
+                                         params.getIsAnimation() ? QString()
+                                                                 : QString(" (animation is also off, so there "
+                                                                           "would be only one frame)"));
+    }
+
     if( params.getIsAnimation() )
     {
         updateScene();

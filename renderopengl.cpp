@@ -125,9 +125,11 @@ void RenderOpenGL::post(int key, std::function<void()> change)
     QMutexLocker lock(&m_pendingMutex);
     if (key >= 0) {
         for (auto& p : m_pending)
-            if (p.first == key) { p.second = std::move(change); return; }
+            if (p.first == key) { p.second = std::move(change); lock.unlock(); update(); return; }
     }
     m_pending.emplace_back(key, std::move(change));
+    lock.unlock();
+    update();   // a queued change needs a frame to be applied
 }
 
 void RenderOpenGL::applyPending()
@@ -166,7 +168,10 @@ void RenderOpenGL::render()
     applyPending();   // the GUI thread's changes since the last frame (BUG-013)
     serveCaptureRequest();
     this->paintGL();
-    update();
+    // No update() here: calling it from render() asks for the next frame at
+    // once, so the view redrew without end (full GPU load on a still scene).
+    // A frame is requested only when something changes: post(), the setters,
+    // requestCapture() and the item's own update().
 }
 
 std::atomic<int> RenderOpenGL::s_maxCaptureDim{0};

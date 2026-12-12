@@ -752,6 +752,13 @@ void Parameters::setIsGifRecording(bool value)
 {
     if (isGifRecording == value) return;
     isGifRecording = value;
+    // GIF export is not implemented: the toolbar toggle only sets this flag
+    // and nothing reads frames or writes a .gif file. Say so in the log.
+    if (value)
+        qWarning().noquote() << "[GIF] recording switched on, but GIF export is not implemented "
+                                "in this build: no .gif file will be written";
+    else
+        qInfo().noquote() << "[GIF] recording switched off";
     emit isGifRecordingChanged();
 }
 
