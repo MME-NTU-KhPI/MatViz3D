@@ -34,28 +34,24 @@ static FFTSolverSession makeSession(int N, const std::vector<int>& grain_field,
                                     int nGrains,
                                     const std::array<double,3>* forced,
                                     double C11, double C12, double C44,
+                                    const SolverMaterialInputs& mat,
                                     GrainMaterials& gm, double void_eta = 1e-4)
 {
     // Full 6x6 of the selected material, so non-cubic materials survive
     PhaseMaterial single;
-    single.name = Parameters::instance()->getDbMaterial();
-    Parameters::stiffnessPa(single.C);
+    single.name = mat.dbMaterial;
+    std::copy(&mat.C[0][0], &mat.C[0][0] + 36, &single.C[0][0]);
 
     gm = resolveGrainMaterials(nGrains, Parameters::seed, forced,
-                               Parameters::textureComponents,
-                               Parameters::phaseAssignment,
+                               mat.texture, mat.phases,
                                C11, C12, C44, &single);
 
     if (!gm.multiPhase) {
         fftsa::Mat6 base_voigt = {};
-        double C_raw[6][6] = {{0}};
-
-        // Full stiffness matrix from the mat_C cache (no database access on
-        // this worker thread)
-        Parameters::stiffnessPa(C_raw);
+        // Full stiffness matrix from the snapshot taken with the solver
         for (int i = 0; i < 6; ++i)
             for (int j = 0; j < 6; ++j)
-                base_voigt[i][j] = C_raw[i][j];
+                base_voigt[i][j] = mat.C[i][j];
 
         return FFTSolverSession(N, N, N, grain_field, gm.orientation, base_voigt, void_eta);
     }
@@ -77,9 +73,21 @@ static FFTSolverSession makeSession(int N, const std::vector<int>& grain_field,
 // literal here, so the ANSYS and FFT backends are guaranteed to be solving the
 // same material. Callers that want something else (solver_compare) can still
 // assign C11/C12/C44 after construction.
-StressAnalysisFFT::StressAnalysisFFT()
+SolverMaterialInputs SolverMaterialInputs::fromParameters()
 {
-    Parameters::cubicConstantsPa(C11, C12, C44);
+    SolverMaterialInputs in;
+    in.dbMaterial = Parameters::instance()->getDbMaterial();
+    Parameters::cubicConstantsPa(in.C11, in.C12, in.C44);
+    Parameters::stiffnessPa(in.C);
+    in.texture = Parameters::textureComponents;
+    in.phases  = Parameters::phaseAssignment;
+    return in;
+}
+
+StressAnalysisFFT::StressAnalysisFFT()
+    : material(SolverMaterialInputs::fromParameters())
+{
+    C11 = material.C11; C12 = material.C12; C44 = material.C44;
     fft_scheme   = Parameters::fft_scheme;
     fft_tol      = Parameters::fft_tol;
     fft_void_eta = Parameters::fft_void_eta;
@@ -297,7 +305,7 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, int numPoints,
     // draws.
     GrainMaterials gm;
     FFTSolverSession session = makeSession(N, grain_field, nGrains, nullptr,
-                                           C11, C12, C44, gm, fft_void_eta);
+                                           C11, C12, C44, material, gm, fft_void_eta);
     session.set_tolerance(fft_tol);
     session.set_max_iters(fft_max_iter);
     applyScheme(session, fft_scheme);
@@ -563,7 +571,7 @@ SingleShotResult StressAnalysisFFT::solveSingleLoadCase(short int numCubes, int 
     GrainMaterials gm;
     FFTSolverSession session = makeSession(N, grain_field, nGrains,
                                            useForced ? &forcedOrient : nullptr,
-                                           C11, C12, C44, gm, fft_void_eta);
+                                           C11, C12, C44, material, gm, fft_void_eta);
     const std::vector<std::array<double,3>>& orient = gm.orientation;
     if (useForced) {
         const double r2d = 180.0 / M_PI;
@@ -717,7 +725,7 @@ StiffnessMatrixResult StressAnalysisFFT::computeStiffnessMatrix(short int numCub
 
     GrainMaterials gm;
     FFTSolverSession session = makeSession(N, grain_field, nGrains, nullptr,
-                                           C11, C12, C44, gm, fft_void_eta);
+                                           C11, C12, C44, material, gm, fft_void_eta);
     session.set_tolerance(fft_tol);
     session.set_max_iters(fft_max_iter);
     applyScheme(session, fft_scheme);
@@ -726,7 +734,7 @@ StiffnessMatrixResult StressAnalysisFFT::computeStiffnessMatrix(short int numCub
     qDebug() << "[StressAnalysisFFT::computeStiffnessMatrix]   grains =" << nGrains
              << " solid fraction =" << session.solid_fraction()
              << " tol =" << fft_tol << " max_iter =" << fft_max_iter
-             << " textureComponents =" << (int)Parameters::textureComponents.size();
+             << " textureComponents =" << (int)material.texture.size();
 
     // On the GPU the six loads are solved together first; the loop below then reads each column off them.
     attachGpu(*this, session, N);

@@ -48,6 +48,10 @@ public:
     // Single-crystal constants (Pa) and grid controls (optional overrides).
     // Seeded from Parameters by the constructor.
     double C11, C12, C44;
+    // Material, texture and phases as they were when this object was made
+    // (BUG-016): build it on the thread that owns Parameters, then solve on
+    // any. C11/C12/C44 above start as material's and still win when set.
+    SolverMaterialInputs material;
     double fft_tol      = 1e-5;
     double fft_void_eta = 1e-4;   // void phase stiffness / solid C11
     QString fft_discretization = "auto";   // auto (rotated for a cell with pores) | continuous | rotated (Willot)

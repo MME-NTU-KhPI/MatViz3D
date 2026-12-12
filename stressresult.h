@@ -476,6 +476,24 @@ inline std::vector<std::array<double,3>> buildGrainOrientations(
     return orient;
 }
 
+// What the stress solvers take from the material and texture settings
+// (BUG-016): the selected material, its constants, the texture and the
+// published phase assignment. StressAnalysis / StressAnalysisFFT copy it from
+// Parameters in their constructors, and the GUI builds them on the main
+// thread before the worker starts, so a solve keeps the settings it was
+// started with while the panel changes them.
+struct SolverMaterialInputs
+{
+    QString dbMaterial;
+    double C11 = 0, C12 = 0, C44 = 0;   // Pa, cubic constants
+    double C[6][6] = {};                 // Pa, full Voigt stiffness of dbMaterial
+    std::vector<TextureLibrary::Component> texture;
+    PhaseAssignment phases;
+
+    // Reads Parameters: main thread, or a thread that owns them (CLI).
+    static SolverMaterialInputs fromParameters();
+};
+
 // Per-grain material + orientation tables, resolved once and handed to
 // whichever solver is running. See resolveGrainMaterials() below.
 struct GrainMaterials

@@ -33,7 +33,8 @@ static const int S_MAP[6][6] = {
     {5,  10, 14, 17, 19, 20}
 };
 
-ansysWrapper::ansysWrapper(bool isBatch, bool initAnsys)
+ansysWrapper::ansysWrapper(bool isBatch, bool initAnsys,
+                           const std::vector<TextureLibrary::Component>* texture)
 {
     m_kpid = 1;
     m_apdl = "";
@@ -56,10 +57,12 @@ ansysWrapper::ansysWrapper(bool isBatch, bool initAnsys)
         defaultArgs();
     }
     this->seed = Parameters::instance()->getSeed();
-    if (!Parameters::textureComponents.empty()) {
-        setTextureComponents(Parameters::textureComponents);
+    const std::vector<TextureLibrary::Component>& tex =
+        texture ? *texture : Parameters::textureComponents;
+    if (!tex.empty()) {
+        setTextureComponents(tex);
         qDebug() << "ansysWrapper: texture applied,"
-                 << Parameters::textureComponents.size() << "component(s)";
+                 << tex.size() << "component(s)";
     }
 }
 

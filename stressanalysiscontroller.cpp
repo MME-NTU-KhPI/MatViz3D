@@ -439,11 +439,16 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
     setBackend(QString(), QString());
     setRunning(true);
     const auto reportBackend = backendReporter();
+    // The material, texture and phases are copied here, on the main thread
+    // (BUG-016): the worker never reads them from Parameters while the panel
+    // may change them.
+    const auto ansysSa = ansys ? std::make_shared<StressAnalysis>() : nullptr;
+    const auto fftSa   = ansys ? nullptr : std::make_shared<StressAnalysisFFT>();
 
-    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, grid, e, reportBackend]() {
+    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansysSa, fftSa, numCubes, numPoints, grid, e, reportBackend]() {
         int32_t*** voxels = grid->rows();
-        if (ansys)
-            return StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, e.data());
+        if (ansysSa)
+            return ansysSa->solveSingleLoadCase(numCubes, numPoints, voxels, e.data());
 
         auto onIter = [this](int iter, double err) {
             if (m_cancel.load()) throw SolveCancelled();
@@ -451,7 +456,7 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
                 appendConvergencePoint(0, iter, err);
             }, Qt::QueuedConnection);
         };
-        StressAnalysisFFT sa;
+        StressAnalysisFFT& sa = *fftSa;
         sa.onBackend = reportBackend;
         try {
             return sa.solveSingleLoadCase(numCubes, numPoints, voxels, e.data(), onIter);
@@ -550,17 +555,22 @@ void StressAnalysisController::runDataset(const QString& solver)
     setBackend(QString(), QString());
     setRunning(true);
     const auto reportBackend = backendReporter();
+    // The material, texture and phases are copied here, on the main thread
+    // (BUG-016): the worker never reads them from Parameters while the panel
+    // may change them.
+    const auto ansysSa = ansys ? std::make_shared<StressAnalysis>() : nullptr;
+    const auto fftSa   = ansys ? nullptr : std::make_shared<StressAnalysisFFT>();
 
-    QFuture<void> future = QtConcurrent::run([ansys, numCubes, numPoints, grid, numSamples, numCalib, strainVal, reportBackend]() {
+    QFuture<void> future = QtConcurrent::run([ansysSa, fftSa, numCubes, numPoints, grid, numSamples, numCalib, strainVal, reportBackend]() {
         int32_t*** voxels = grid->rows();
-        if (ansys) {
-            StressAnalysis sa;
+        if (ansysSa) {
+            StressAnalysis& sa = *ansysSa;
             sa.num_samples = numSamples;
             sa.num_calib   = numCalib;
             sa.strain_val  = strainVal;
             sa.estimateStressWithANSYS(numCubes, numPoints, voxels);
         } else {
-            StressAnalysisFFT sa;
+            StressAnalysisFFT& sa = *fftSa;
             sa.onBackend   = reportBackend;
             sa.num_samples = numSamples;
             sa.num_calib   = numCalib;
@@ -626,11 +636,16 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
     setBackend(QString(), QString());
     setRunning(true);
     const auto reportBackend = backendReporter();
+    // The material, texture and phases are copied here, on the main thread
+    // (BUG-016): the worker never reads them from Parameters while the panel
+    // may change them.
+    const auto ansysSa = ansys ? std::make_shared<StressAnalysis>() : nullptr;
+    const auto fftSa   = ansys ? nullptr : std::make_shared<StressAnalysisFFT>();
 
-    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, grid, strainVal, reportBackend]() {
+    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansysSa, fftSa, numCubes, numPoints, grid, strainVal, reportBackend]() {
         int32_t*** voxels = grid->rows();
-        if (ansys)
-            return StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels, strainVal);
+        if (ansysSa)
+            return ansysSa->computeStiffnessMatrix(numCubes, numPoints, voxels, strainVal);
 
         auto onIter = [this](int loadIdx, int iter, double err) {
             if (m_cancel.load()) throw SolveCancelled();
@@ -638,7 +653,7 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
                 appendConvergencePoint(loadIdx, iter, err);
             }, Qt::QueuedConnection);
         };
-        StressAnalysisFFT sa;
+        StressAnalysisFFT& sa = *fftSa;
         sa.onBackend = reportBackend;
         try {
             return sa.computeStiffnessMatrix(numCubes, numPoints, voxels, onIter);

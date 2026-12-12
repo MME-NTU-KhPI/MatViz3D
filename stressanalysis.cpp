@@ -22,6 +22,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 static GrainMaterials sharedGrainMaterialsFor(short int numCubes,
                                               int32_t ***voxels,
+                                              const SolverMaterialInputs& mat,
                                               const char* who)
 {
     int nGrains = 0;
@@ -30,8 +31,7 @@ static GrainMaterials sharedGrainMaterialsFor(short int numCubes,
             for (int k = 0; k < numCubes; ++k)
                 if (voxels[i][j][k] > nGrains) nGrains = voxels[i][j][k];
 
-    double c11 = 0, c12 = 0, c44 = 0;
-    Parameters::cubicConstantsPa(c11, c12, c44);
+    const double c11 = mat.C11, c12 = mat.C12, c44 = mat.C44;
 
     std::array<double,3> forcedOrient;
     const bool useForced = getForcedOrientationDebugOverride(forcedOrient);
@@ -41,13 +41,12 @@ static GrainMaterials sharedGrainMaterialsFor(short int numCubes,
     // Full 6x6 of the selected material, so non-cubic materials (hcp, ti)
     // keep C13, C33, C66 instead of being flattened onto a cubic triple.
     PhaseMaterial single;
-    single.name = Parameters::instance()->getDbMaterial();
-    Parameters::stiffnessPa(single.C);          // cached, thread-safe
+    single.name = mat.dbMaterial;
+    std::copy(&mat.C[0][0], &mat.C[0][0] + 36, &single.C[0][0]);
 
     GrainMaterials gm = resolveGrainMaterials(nGrains, Parameters::seed,
                                               useForced ? &forcedOrient : nullptr,
-                                              Parameters::textureComponents,
-                                              Parameters::phaseAssignment,
+                                              mat.texture, mat.phases,
                                               c11, c12, c44, &single);
 
     const double r2d = 180.0 / M_PI;
@@ -56,7 +55,7 @@ static GrainMaterials sharedGrainMaterialsFor(short int numCubes,
                  << forcedOrient[0]*r2d << forcedOrient[1]*r2d << forcedOrient[2]*r2d << "(Bunge ZXZ, deg)";
     qDebug() << "[" << who << "]   [DEBUG] nGrains (scanned) =" << nGrains
              << " seed =" << Parameters::seed
-             << " textureComponents =" << (int)Parameters::textureComponents.size();
+             << " textureComponents =" << (int)mat.texture.size();
     if (nGrains >= 1)
         qDebug() << "[" << who << "]   [DEBUG] grain#1 orientation (shared Bunge ZXZ, deg) ="
                  << gm.orientation[1][0]*r2d << gm.orientation[1][1]*r2d << gm.orientation[1][2]*r2d;
@@ -70,14 +69,14 @@ static GrainMaterials sharedGrainMaterialsFor(short int numCubes,
 // per constituent and hands the wrapper a grain -> material number table, which
 // is what turns the hardcoded MAT column in the EBLOCK into a real assignment.
 static void applyGrainMaterials(ansysWrapper& wr, const GrainMaterials& gm,
-                                const char* who)
+                                const SolverMaterialInputs& mat, const char* who)
 {
     if (!gm.multiPhase) {
         double C[6][6] = {{0}};
-        QString matName = Parameters::instance()->getDbMaterial();
+        const QString& matName = mat.dbMaterial;
 
-        // Full 6x6 from the mat_C cache (no database access on this worker thread)
-        Parameters::stiffnessPa(C);
+        // Full 6x6 from the snapshot taken with the solver
+        std::copy(&mat.C[0][0], &mat.C[0][0] + 36, &C[0][0]);
         qDebug() << "[" << who << "] Material (anisotropic, cached):" << matName
                  << " C11 =" << C[0][0] << " C33 =" << C[2][2] << "Pa";
         wr.setAnisoMaterial(1, C);
@@ -190,7 +189,7 @@ void StressAnalysis::estimateStressWithANSYS(short int numCubes, int numPoints, 
 
     // ANSYS setup
     qDebug() << "[StressAnalysis] Initialising ansysWrapper for phase 2.0...";
-    wr = new ansysWrapper(true);
+    wr = new ansysWrapper(true, true, &material.texture);
     if (!Parameters::working_directory.isEmpty())
         wr->setWorkingDirectory(Parameters::working_directory);
     wr->setSeed(Parameters::seed);
@@ -199,14 +198,14 @@ void StressAnalysis::estimateStressWithANSYS(short int numCubes, int numPoints, 
     qDebug() << "  seed              :" << Parameters::seed;
     qDebug() << "  num_threads       :" << Parameters::num_threads;
 
-    if (!Parameters::textureComponents.empty()) {
-        qDebug() << "[StressAnalysis]   Using custom texture:" << (int)Parameters::textureComponents.size() << "component(s)";
-        wr->setTextureComponents(Parameters::textureComponents);
+    if (!material.texture.empty()) {
+        qDebug() << "[StressAnalysis]   Using custom texture:" << (int)material.texture.size() << "component(s)";
+        wr->setTextureComponents(material.texture);
     }
 
     const GrainMaterials gm =
-        sharedGrainMaterialsFor(numCubes, voxels, "StressAnalysis::phase2");
-    applyGrainMaterials(*wr, gm, "StressAnalysis::phase2");
+        sharedGrainMaterialsFor(numCubes, voxels, material, "StressAnalysis::phase2");
+    applyGrainMaterials(*wr, gm, material, "StressAnalysis::phase2");
     wr->setElemByNum(185);
 
     qDebug() << "[StressAnalysis] Building FE mesh (8-node hexahedra, SOLID185)...";
@@ -366,7 +365,7 @@ bool StressAnalysis::computeElasticProperties(short int numCubes, int numPoints,
     qDebug() << "[StressAnalysis::computeElasticProperties] Computing elastic S/C/P via 6 canonical loads";
     qDebug() << "[StressAnalysis::computeElasticProperties]   strain_val =" << strain_val;
 
-    ansysWrapper temp_wr(true);
+    ansysWrapper temp_wr(true, true, &material.texture);
     QString base_dir = Parameters::working_directory.isEmpty() ? QDir::currentPath() : Parameters::working_directory;
     QString work_dir = base_dir + "/phase1_s_matrix";
     temp_wr.setWorkingDirectory(work_dir);
@@ -375,11 +374,11 @@ bool StressAnalysis::computeElasticProperties(short int numCubes, int numPoints,
 
     temp_wr.setSeed(Parameters::seed);
     temp_wr.setNP(Parameters::num_threads);
-    if (!Parameters::textureComponents.empty())
-        temp_wr.setTextureComponents(Parameters::textureComponents);
+    if (!material.texture.empty())
+        temp_wr.setTextureComponents(material.texture);
     const GrainMaterials gm =
-        sharedGrainMaterialsFor(numCubes, voxels, "StressAnalysis::computeElasticProperties");
-    applyGrainMaterials(temp_wr, gm, "StressAnalysis::computeElasticProperties");
+        sharedGrainMaterialsFor(numCubes, voxels, material, "StressAnalysis::computeElasticProperties");
+    applyGrainMaterials(temp_wr, gm, material, "StressAnalysis::computeElasticProperties");
     temp_wr.setElemByNum(185);
     temp_wr.createFEfromArray8Node(voxels, numCubes, numPoints, true, gm.orientation);
 
@@ -502,7 +501,7 @@ bool StressAnalysis::calibrateHillMatrix(short int numCubes, int numPoints, int3
     qDebug() << "\n[StressAnalysis::calibrateHillMatrix] ──────────────────────────────";
     qDebug() << "[StressAnalysis::calibrateHillMatrix] Calibrating Hill ellipsoid";
 
-    ansysWrapper temp_wr(true);
+    ansysWrapper temp_wr(true, true, &material.texture);
     QString base_dir = Parameters::working_directory.isEmpty() ? QDir::currentPath() : Parameters::working_directory;
     QString work_dir = base_dir + "/phase1_hill_calibration";
     temp_wr.setWorkingDirectory(work_dir);
@@ -511,11 +510,11 @@ bool StressAnalysis::calibrateHillMatrix(short int numCubes, int numPoints, int3
 
     temp_wr.setSeed(Parameters::seed);
     temp_wr.setNP(Parameters::num_threads);
-    if (!Parameters::textureComponents.empty())
-        temp_wr.setTextureComponents(Parameters::textureComponents);
+    if (!material.texture.empty())
+        temp_wr.setTextureComponents(material.texture);
     const GrainMaterials gm =
-        sharedGrainMaterialsFor(numCubes, voxels, "StressAnalysis::calibrateHillMatrix");
-    applyGrainMaterials(temp_wr, gm, "StressAnalysis::calibrateHillMatrix");
+        sharedGrainMaterialsFor(numCubes, voxels, material, "StressAnalysis::calibrateHillMatrix");
+    applyGrainMaterials(temp_wr, gm, material, "StressAnalysis::calibrateHillMatrix");
     temp_wr.setElemByNum(185);
     temp_wr.createFEfromArray8Node(voxels, numCubes, numPoints, true, gm.orientation);
 
@@ -623,7 +622,7 @@ SingleShotResult StressAnalysis::solveSingleLoadCase(short int numCubes, int num
     // be handed to out.ansysField and stay alive for 3D field visualization
     // after this function returns -- clear_temp_data() below only deletes the
     // on-disk temp dir, the in-memory result table is unaffected.
-    auto temp_wr = std::make_shared<ansysWrapper>(true);
+    auto temp_wr = std::make_shared<ansysWrapper>(true, true, &material.texture);
     QString base_dir = Parameters::working_directory.isEmpty() ? QDir::currentPath() : Parameters::working_directory;
     QString work_dir = base_dir + "/phase0_single_shot";
     temp_wr->setWorkingDirectory(work_dir);
@@ -633,8 +632,8 @@ SingleShotResult StressAnalysis::solveSingleLoadCase(short int numCubes, int num
     temp_wr->setSeed(Parameters::seed);
     temp_wr->setNP(Parameters::num_threads);
     const GrainMaterials gm =
-        sharedGrainMaterialsFor(numCubes, voxels, "StressAnalysis::solveSingleLoadCase");
-    applyGrainMaterials(*temp_wr, gm, "StressAnalysis::solveSingleLoadCase");
+        sharedGrainMaterialsFor(numCubes, voxels, material, "StressAnalysis::solveSingleLoadCase");
+    applyGrainMaterials(*temp_wr, gm, material, "StressAnalysis::solveSingleLoadCase");
     temp_wr->setElemByNum(185);
 
     const std::vector<std::array<double,3>>& sharedOrient = gm.orientation;

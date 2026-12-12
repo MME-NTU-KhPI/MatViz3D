@@ -9,6 +9,13 @@
 class StressAnalysis
 {
 public:
+    // Takes the material snapshot (BUG-016): build it on the thread that owns
+    // Parameters, then solve on any.
+    StressAnalysis() : material(SolverMaterialInputs::fromParameters()) {}
+
+    // Material, texture and phases as they were when this object was made.
+    SolverMaterialInputs material;
+
     void estimateStressWithANSYS(short int numCubes, int numPoints, int32_t ***voxels);
 
     // Solve a single known load case (macro strain, pipeline order

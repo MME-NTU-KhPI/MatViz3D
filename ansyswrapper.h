@@ -95,7 +95,10 @@ protected:
     unsigned int seed;
 
 public:
-    ansysWrapper(bool isBatch = true, bool initAnsys = true);
+    // texture: the texture to sample from when no shared orientations are
+    // passed; nullptr reads Parameters::textureComponents (main thread only).
+    ansysWrapper(bool isBatch = true, bool initAnsys = true,
+                 const std::vector<TextureLibrary::Component>* texture = nullptr);
 
     // Where ANSYS is: the newest ANSYS<ver>_DIR that is set, and the solver
     // executable under it. false, with the reason, when no variable is set or
