@@ -2,6 +2,8 @@
 #include <QTest>
 #include <vector>
 #include <cmath>
+#include <algorithm>
+#include <tuple>
 #include <omp.h>
 #include "parameters.h"
 #include "polycrystall.h"
@@ -194,4 +196,57 @@ void TestPolycrystallGrowth::testPeriodicBoundaryGrowth()
     QCOMPARE(algo.voxels[1][0][0], 1);
     QCOMPARE(algo.voxels[0][1][0], 1);
     QCOMPARE(algo.voxels[0][0][1], 1);
+}
+
+// BUG-021: the grid depends on the seed only, not on the number of threads.
+// Before the fix the first thread to reach a free voxel took it, and 8-9 % of
+// a 32^3 cell came out different from run to run.
+void TestPolycrystallGrowth::testSameGridForOneAndFourThreads()
+{
+    const short int size = 40;
+    const int colors = 60;
+
+    struct Run { std::vector<int32_t> voxels; std::vector<unsigned int> fills; bool frontSorted = true; };
+    auto run = [&](int threads, Polycrystall::Neighborhood neigh, bool periodic) {
+        Parameters::resetDefaults();
+        Parameters::seed = 4242;
+        omp_set_num_threads(threads);
+        TestablePolycrystall algo(size, colors, neigh);
+        algo.flags.isPeriodicStructure = periodic;
+        algo.Initialization(false);
+        Run r;
+        int maxIters = 1000;
+        while (!algo.getDone() && maxIters-- > 0) {
+            algo.Next_Iteration();
+            r.fills.push_back(algo.filled_voxels);
+            for (size_t i = 1; i < algo.grains.size(); ++i) {
+                const auto& a = algo.grains[i - 1];
+                const auto& b = algo.grains[i];
+                if (std::tie(a.x, a.y, a.z) >= std::tie(b.x, b.y, b.z)) r.frontSorted = false;
+            }
+        }
+        r.voxels.reserve(size_t(size) * size * size);
+        for (int x = 0; x < size; ++x)
+            for (int y = 0; y < size; ++y)
+                for (int z = 0; z < size; ++z)
+                    r.voxels.push_back(algo.voxels[x][y][z]);
+        return r;
+    };
+
+    const Polycrystall::Neighborhood stencils[] = {
+        Polycrystall::Neighborhood::Moore, Polycrystall::Neighborhood::Neumann, Polycrystall::Neighborhood::Radial };
+    for (const auto neigh : stencils) {
+        for (const bool periodic : { false, true }) {
+            const QString what = Polycrystall::neighborhoodToString(neigh) + (periodic ? ", periodic" : "");
+            const Run one = run(1, neigh, periodic);
+            const Run four = run(4, neigh, periodic);
+            QVERIFY2(one.fills == four.fills, qPrintable(what + ": filled voxels per step differ"));
+            size_t diff = 0;
+            for (size_t i = 0; i < one.voxels.size(); ++i) diff += one.voxels[i] != four.voxels[i];
+            QVERIFY2(diff == 0, qPrintable(QString("%1: %2 voxels differ between 1 and 4 threads").arg(what).arg(diff)));
+            QVERIFY2(std::count(one.voxels.begin(), one.voxels.end(), 0) == 0, qPrintable(what + ": empty voxels left"));
+            QVERIFY2(one.frontSorted && four.frontSorted, qPrintable(what + ": front not in voxel order"));
+        }
+    }
+    omp_set_num_threads(1);
 }
