@@ -102,12 +102,20 @@ Column {
                                         color: Theme.c("#282828"); radius: 11; border.color: Theme.c("#969696")
                                     }
                                     onActivated: {
-                                        schemaController.applyValue(f.key, currentText, f.invokeMethod)
+                                        // Read the field before applyValue(): a field with an
+                                        // invokeMethod makes it emit schemaChanged(), the
+                                        // Repeater rebuilds every delegate at once, and after
+                                        // that this delegate's f (modelData) is undefined
+                                        // ("Cannot read property 'action' of undefined").
+                                        const key = f.key, method = f.invokeMethod
+                                        const action = f.action, actionOnValue = f.actionOnValue
+                                        const chosen = currentText
+                                        schemaController.applyValue(key, chosen, method)
                                         // An option such as "Custom (editor)"
                                         // both selects a value and opens the
                                         // tool that produces it.
-                                        if (f.action !== "" && currentText === f.actionOnValue)
-                                            schemaController.triggerAction(f.action)
+                                        if (action && chosen === actionOnValue)
+                                            schemaController.triggerAction(action)
                                     }
                                 }
                             }
