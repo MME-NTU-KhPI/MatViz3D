@@ -5,6 +5,7 @@
 #include <QString>
 #include <QVariantList>
 #include <QFutureWatcher>
+#include <atomic>
 #include <functional>
 #include <vector>
 #include "stressresult.h"
@@ -76,6 +77,7 @@ class StressAnalysisController : public QObject
 
 public:
     explicit StressAnalysisController(QObject* parent = nullptr);
+    ~StressAnalysisController() override;
     static StressAnalysisController* getInstance() { return s_instance; }
 
     // solver: "fft" or "ansys" (case-insensitive).
@@ -210,6 +212,10 @@ private:
     QFutureWatcher<SingleShotResult>      m_singleShotWatcher;
     QFutureWatcher<void>                  m_datasetWatcher;
     QFutureWatcher<StiffnessMatrixResult> m_stiffnessWatcher;
+    // Set by the destructor: the FFT single-shot / stiffness workers stop at
+    // their next solver iteration (BUG-015). The dataset and ANSYS runs have
+    // no iteration hook and are waited for.
+    std::atomic<bool> m_cancel{false};
     QString                          m_pendingDatasetFilename;
 
     QString m_lastErrorMessage;

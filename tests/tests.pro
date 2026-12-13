@@ -145,7 +145,16 @@ SOURCES += \
     ../cellstiffness_gpu.cpp \
     ../fft_gpu_solver.cpp \
     ../opencl_runtime.cpp \
-    test_dlca.cpp
+    test_dlca.cpp \
+    test_voxelgrid.cpp \
+    test_points_input.cpp \
+    test_param_panel.cpp \
+    test_ansys_locate.cpp \
+    test_ansys_mesh.cpp \
+    test_hdf5_geometry.cpp \
+    test_numeric_locale.cpp \
+    test_material_db.cpp \
+    ../schemacontroller.cpp
 
 HEADERS += \
     test_polycrystall_seeding.h \
@@ -177,8 +186,19 @@ HEADERS += \
     ../requestcheck.h \
     ../cellstiffness_gpu.h \
     ../fft_gpu_solver.h \
+    ../numericlocale.h \
     ../opencl_runtime.h \
-    test_dlca.h
+    test_dlca.h \
+    test_voxelgrid.h \
+    test_points_input.h \
+    test_param_panel.h \
+    test_ansys_locate.h \
+    test_ansys_mesh.h \
+    test_hdf5_geometry.h \
+    test_numeric_locale.h \
+    test_material_db.h \
+    ../schemacontroller.h \
+    ../voxelgrid.h
 
 # The decoder weights the program ships (:/models/cell_decoder.bin)
 RESOURCES += ../models.qrc

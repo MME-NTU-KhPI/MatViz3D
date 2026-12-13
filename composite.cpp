@@ -872,7 +872,7 @@ static std::vector<ParamField> compositeSchema()
     // seed points, so "Points" and the wave fields would be dead controls. The
     // fiber count and the volume fraction take their place.
     std::vector<ParamField> s = {
-        { "size", "Cube size", ParamField::Int, 60, 4, 500, {}, "main" },
+        { "size", "Cube size", ParamField::Int, 60, 4, 1000, {}, "main" },
 
         { "composite_dim", "Reinforcement", ParamField::Enum,
          "1D (fibers along Z)", {}, {},

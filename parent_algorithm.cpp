@@ -1,7 +1,6 @@
 #include <ctime>
 #include <cmath>
 #include <assert.h>
-#include <fstream>
 #include "parameters.h"
 #include "parent_algorithm.h"
 #include "lowdiscrepancy.hpp"
@@ -23,39 +22,36 @@ Parent_Algorithm::~Parent_Algorithm()
 
 template <class T> T ***Parent_Algorithm::Create3D(int N1, int N2, int N3)
 {
-    T *** array = new T ** [N1];
-    array[0] = new T * [N1 * N2];
-    array[0][0] = new T [N1 * N2 * N3];
+    // Sizes in size_t: N1 * N2 * N3 in int wrapped negative from 1291^3 on
+    // (std::bad_array_new_length).
+    const size_t n1 = size_t(N1), n2 = size_t(N2), n3 = size_t(N3);
+    T *** array = new T ** [n1];
+    array[0] = new T * [n1 * n2];
+    array[0][0] = new T [n1 * n2 * n3];
 
-    for(int i = 0; i < N1; i++)
+    for(size_t i = 0; i < n1; i++)
     {
-        if(i < N1 - 1)
+        if(i + 1 < n1)
         {
-            array[0][(i + 1)*N2] = &(array[0][0][(i + 1) * N3 * N2]);
-            array[i + 1] = &(array[0][(i + 1) * N2]);
+            array[0][(i + 1) * n2] = &(array[0][0][(i + 1) * n3 * n2]);
+            array[i + 1] = &(array[0][(i + 1) * n2]);
         }
 
-        for(int j = 0; j < N2; j++)
-        {
-            if(j > 0)
-                array[i][j] = array[i][j - 1] + N3;
-        }
+        for(size_t j = 1; j < n2; j++)
+            array[i][j] = array[i][j - 1] + n3;
     }
     return array;
 };
 
 int32_t*** Parent_Algorithm::Allocate_Memory()
 {
-    voxels = this->Create3D<int32_t>(numCubes, numCubes, numCubes); // create continТius allocated 3d dynamic array
-
-    assert(voxels); // the new operator should throw an exeption, but we will check again
-
-    #pragma omp parallel for collapse(3)
-    for(int k = 0; k < numCubes; k++)
-        for(int i = 0; i < numCubes; i++)
-            for(int j = 0; j < numCubes; j++)
-                voxels[k][i][j] = 0;
-
+    // The algorithm owns its cube (m_grid); the program keeps it after the run
+    // through the shared pointer (Parameters::setGrid). Zero-filled by VoxelGrid.
+    voxels = nullptr;
+    m_allocError.clear();
+    m_grid = VoxelGrid::create(numCubes, &m_allocError);
+    if (m_grid)
+        voxels = m_grid->rows();
     return voxels;
 };
 
@@ -66,7 +62,8 @@ template <class T> void Parent_Algorithm::Delete3D(T*** array)
     delete[] array;
 };
 
-// Explicit instantiation of Delete3D for int
+// Explicit instantiations for int (other translation units use them; nothing here does).
+template int32_t*** Parent_Algorithm::Create3D<int32_t>(int, int, int);
 template void Parent_Algorithm::Delete3D<int32_t>(int32_t***);
 
 Parent_Algorithm::Coordinate Parent_Algorithm::randomCoord()
@@ -317,13 +314,6 @@ void Parent_Algorithm::Initialization(bool isWaveGeneration)
     }
 
     remainingPoints = numColors - currentPoints;
-    std::ofstream file("crystallization_seeds.csv");
-
-    if (!file.is_open())
-    {
-        qCritical() << "Unable to open file: crystallization_seeds.csv";
-    }
-    file << "x,y,z,color\n";
     Random_Generate_Points(currentPoints);
     if (flags.isThinLayer)
     {
@@ -372,17 +362,6 @@ std::vector<Parent_Algorithm::Coordinate> Parent_Algorithm::Delete_Points(std::v
     grains.erase(grains.begin() + i);
     i--;
     return grains;
-}
-
-void Parent_Algorithm::saveSeeds()
-{
-    std::ofstream file("crystallization_seeds.csv");
-    if (!file.is_open()) { qCritical() << "Unable to open crystallization_seeds.csv"; return; }
-    file << "x,y,z,color\n";
-    for (const Coordinate& a : seedPoints)
-        file << a.x << "," << a.y << "," << a.z << ","
-             << voxels[a.x][a.y][a.z] << "\n";
-    file.close();
 }
 
 void Parent_Algorithm::Generate_To_End()

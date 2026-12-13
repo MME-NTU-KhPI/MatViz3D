@@ -1,4 +1,5 @@
 #include "stressanalysiscontroller.h"
+#include <stdexcept>
 #include "stressanalysis.h"
 #include "stressanalysis_fft.h"
 #include "parameters.h"
@@ -59,6 +60,29 @@ StressAnalysisController::StressAnalysisController(QObject* parent)
             this, &StressAnalysisController::onStiffnessFinished);
 }
 
+// Closing the program while a solve runs (BUG-015): the workers capture
+// `this` and post progress to it, and ~QApplication then waited for the
+// global pool with no window left. Stop the FFT solves at their next
+// iteration and wait for every worker before the members go.
+StressAnalysisController::~StressAnalysisController()
+{
+    m_cancel = true;
+    m_singleShotWatcher.waitForFinished();
+    m_stiffnessWatcher.waitForFinished();
+    m_datasetWatcher.waitForFinished();
+    if (s_instance == this)
+        s_instance = nullptr;
+}
+
+namespace {
+// Thrown from the FFT iteration callback when the controller is going away;
+// a std::exception, so the GPU batch solver catches it, falls back to the
+// CPU, and the CPU callback throws it again out of the solve.
+struct SolveCancelled : std::runtime_error {
+    SolveCancelled() : std::runtime_error("cancelled: the program is closing") {}
+};
+} // namespace
+
 QVariantList StressAnalysisController::matrixToVariant(const double m[6][6])
 {
     QVariantList rows;
@@ -114,8 +138,8 @@ void StressAnalysisController::setRunning(bool running)
 {
     if (m_isRunning == running) return;
     m_isRunning = running;
-    // The worker reads Parameters::voxels through the pointer it was given: the grid
-    // stays as it is until the solve is over (a cell opened meanwhile waits for it).
+    // The worker holds its own copy of Parameters::grid(); the program still keeps the
+    // shown structure as it is until the solve is over (a cell opened meanwhile waits for it).
     if (running) Parameters::acquireVoxels();
     else         Parameters::releaseVoxels();
     emit isRunningChanged();
@@ -330,7 +354,7 @@ void StressAnalysisController::pushResultToView()
     OpenGLWidgetQML* ogl = OpenGLWidgetQML::getInstance();
     if (!ogl) return;
 
-    const short numCubes = (short) Parameters::instance()->getSize();
+    const short numCubes = Parameters::grid() ? (short) Parameters::grid()->size() : 0;
 
     m_fieldComponentIndex = kDefaultComponentIndex;
     m_showDeformed = false;
@@ -385,9 +409,18 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
         setError(tr("A structure is being generated - run the solve when it is done"));
         return;
     }
-    if (!Parameters::voxels) {
+    // The worker keeps this grid alive whatever the program shows meanwhile.
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         setError(tr("No structure generated — press START first"));
         return;
+    }
+    if (isAnsys(solver)) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
+            setError(why);
+            return;
+        }
     }
     if (eps.size() != 6) {
         setError(tr("Expected 6 strain tensor components, got %1").arg(eps.size()));
@@ -397,9 +430,8 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
     for (int i = 0; i < 6; ++i) m_lastEps[i] = eps.at(i).toDouble();
 
     const bool  ansys     = isAnsys(solver);
-    const short numCubes  = (short) Parameters::instance()->getSize();
-    const short numPoints = (short) Parameters::instance()->getPoints();
-    int32_t***  voxels    = Parameters::voxels;   // snapshot the pointer -- START is disabled while running
+    const short numCubes  = (short) grid->size();
+    const int numPoints = Parameters::instance()->getPoints();
     std::array<double, 6> e;
     std::copy(std::begin(m_lastEps), std::end(m_lastEps), e.begin());
 
@@ -407,19 +439,32 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
     setBackend(QString(), QString());
     setRunning(true);
     const auto reportBackend = backendReporter();
+    // The material, texture and phases are copied here, on the main thread
+    // (BUG-016): the worker never reads them from Parameters while the panel
+    // may change them.
+    const auto ansysSa = ansys ? std::make_shared<StressAnalysis>() : nullptr;
+    const auto fftSa   = ansys ? nullptr : std::make_shared<StressAnalysisFFT>();
 
-    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, e, reportBackend]() {
-        if (ansys)
-            return StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, e.data());
+    QFuture<SingleShotResult> future = QtConcurrent::run([this, ansysSa, fftSa, numCubes, numPoints, grid, e, reportBackend]() {
+        int32_t*** voxels = grid->rows();
+        if (ansysSa)
+            return ansysSa->solveSingleLoadCase(numCubes, numPoints, voxels, e.data());
 
         auto onIter = [this](int iter, double err) {
+            if (m_cancel.load()) throw SolveCancelled();
             QMetaObject::invokeMethod(this, [this, iter, err]() {
                 appendConvergencePoint(0, iter, err);
             }, Qt::QueuedConnection);
         };
-        StressAnalysisFFT sa;
+        StressAnalysisFFT& sa = *fftSa;
         sa.onBackend = reportBackend;
-        return sa.solveSingleLoadCase(numCubes, numPoints, voxels, e.data(), onIter);
+        try {
+            return sa.solveSingleLoadCase(numCubes, numPoints, voxels, e.data(), onIter);
+        } catch (const SolveCancelled& c) {
+            SingleShotResult r;
+            r.errorMessage = QString::fromLatin1(c.what());
+            return r;
+        }
     });
     m_singleShotWatcher.setFuture(future);
 }
@@ -484,15 +529,23 @@ void StressAnalysisController::runDataset(const QString& solver)
         setError(tr("A structure is being generated - run the solve when it is done"));
         return;
     }
-    if (!Parameters::voxels) {
+    // The worker keeps this grid alive whatever the program shows meanwhile.
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         setError(tr("No structure generated — press START first"));
         return;
     }
+    if (isAnsys(solver)) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
+            setError(why);
+            return;
+        }
+    }
 
     const bool   ansys      = isAnsys(solver);
-    const short  numCubes   = (short) Parameters::instance()->getSize();
-    const short  numPoints  = (short) Parameters::instance()->getPoints();
-    int32_t***   voxels     = Parameters::voxels;   // snapshot the pointer -- START is disabled while running
+    const short  numCubes   = (short) grid->size();
+    const int    numPoints  = Parameters::instance()->getPoints();
     const int    numSamples = m_numSamples;
     const int    numCalib   = m_numCalib;
     const double strainVal  = m_strainVal;
@@ -502,16 +555,22 @@ void StressAnalysisController::runDataset(const QString& solver)
     setBackend(QString(), QString());
     setRunning(true);
     const auto reportBackend = backendReporter();
+    // The material, texture and phases are copied here, on the main thread
+    // (BUG-016): the worker never reads them from Parameters while the panel
+    // may change them.
+    const auto ansysSa = ansys ? std::make_shared<StressAnalysis>() : nullptr;
+    const auto fftSa   = ansys ? nullptr : std::make_shared<StressAnalysisFFT>();
 
-    QFuture<void> future = QtConcurrent::run([ansys, numCubes, numPoints, voxels, numSamples, numCalib, strainVal, reportBackend]() {
-        if (ansys) {
-            StressAnalysis sa;
+    QFuture<void> future = QtConcurrent::run([ansysSa, fftSa, numCubes, numPoints, grid, numSamples, numCalib, strainVal, reportBackend]() {
+        int32_t*** voxels = grid->rows();
+        if (ansysSa) {
+            StressAnalysis& sa = *ansysSa;
             sa.num_samples = numSamples;
             sa.num_calib   = numCalib;
             sa.strain_val  = strainVal;
             sa.estimateStressWithANSYS(numCubes, numPoints, voxels);
         } else {
-            StressAnalysisFFT sa;
+            StressAnalysisFFT& sa = *fftSa;
             sa.onBackend   = reportBackend;
             sa.num_samples = numSamples;
             sa.num_calib   = numCalib;
@@ -554,34 +613,55 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
         setError(tr("A structure is being generated - run the solve when it is done"));
         return;
     }
-    if (!Parameters::voxels) {
+    // The worker keeps this grid alive whatever the program shows meanwhile.
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         setError(tr("No structure generated — press START first"));
         return;
     }
+    if (isAnsys(solver)) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
+            setError(why);
+            return;
+        }
+    }
 
     const bool   ansys     = isAnsys(solver);
-    const short  numCubes  = (short) Parameters::instance()->getSize();
-    const short  numPoints = (short) Parameters::instance()->getPoints();
-    int32_t***   voxels    = Parameters::voxels;   // snapshot the pointer -- START is disabled while running
+    const short  numCubes  = (short) grid->size();
+    const int    numPoints = Parameters::instance()->getPoints();
     const double strainVal = m_strainVal;
 
     resetConvergence(!ansys, 6);
     setBackend(QString(), QString());
     setRunning(true);
     const auto reportBackend = backendReporter();
+    // The material, texture and phases are copied here, on the main thread
+    // (BUG-016): the worker never reads them from Parameters while the panel
+    // may change them.
+    const auto ansysSa = ansys ? std::make_shared<StressAnalysis>() : nullptr;
+    const auto fftSa   = ansys ? nullptr : std::make_shared<StressAnalysisFFT>();
 
-    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansys, numCubes, numPoints, voxels, strainVal, reportBackend]() {
-        if (ansys)
-            return StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels, strainVal);
+    QFuture<StiffnessMatrixResult> future = QtConcurrent::run([this, ansysSa, fftSa, numCubes, numPoints, grid, strainVal, reportBackend]() {
+        int32_t*** voxels = grid->rows();
+        if (ansysSa)
+            return ansysSa->computeStiffnessMatrix(numCubes, numPoints, voxels, strainVal);
 
         auto onIter = [this](int loadIdx, int iter, double err) {
+            if (m_cancel.load()) throw SolveCancelled();
             QMetaObject::invokeMethod(this, [this, loadIdx, iter, err]() {
                 appendConvergencePoint(loadIdx, iter, err);
             }, Qt::QueuedConnection);
         };
-        StressAnalysisFFT sa;
+        StressAnalysisFFT& sa = *fftSa;
         sa.onBackend = reportBackend;
-        return sa.computeStiffnessMatrix(numCubes, numPoints, voxels, onIter);
+        try {
+            return sa.computeStiffnessMatrix(numCubes, numPoints, voxels, onIter);
+        } catch (const SolveCancelled& c) {
+            StiffnessMatrixResult r;
+            r.errorMessage = QString::fromLatin1(c.what());
+            return r;
+        }
     });
     m_stiffnessWatcher.setFuture(future);
 }
@@ -698,7 +778,7 @@ bool StressAnalysisController::loadFromHDF5(const QString& filePath)
 
     if (lsm.hasLoadStepData()) {
         const auto& results = lsm.getLoadStepResults();
-        const int numCubes = (int)Parameters::instance()->getSize();
+        const int numCubes = Parameters::grid() ? Parameters::grid()->size() : 0;
         const size_t expectedVoxelCount = static_cast<size_t>(numCubes) * numCubes * numCubes;
         const bool isPerVoxel = (results.size() == expectedVoxelCount);
 

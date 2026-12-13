@@ -20,6 +20,7 @@ private slots:
     void testJsonSourceNestedFlattening();
     void testApplyParameterValidAndInvalid();
     void testUnknownKeyRejected();
+    void testSizeAboveTheLimitRejected();
     void testCliOverridesFile();
     void testYamlSourceMapsFlatKeysCorrectly();
     void testYamlSourceNestedFlattening();

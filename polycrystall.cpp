@@ -4,7 +4,10 @@
 #include <cmath>
 #include <QDebug>
 #include <omp.h>
+#include <algorithm>
+#include <parallel/algorithm>
 #include <array>
+#include <cstdint>
 
 namespace {
 
@@ -116,29 +119,63 @@ void Polycrystall::Initialization(bool isWaveGeneration)
                .arg(flagsDesc);
 }
 
+namespace {
+
+inline uint64_t mix64(uint64_t h)
+{
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    h = (h ^ (h >> 27)) * 0x94d049bb133111ebULL;
+    return h ^ (h >> 31);
+}
+
+// Priority of grain `id` for the free voxel with linear index `lin`: a hash of
+// (seed, voxel, grain), so no grain id is favoured over another.
+inline uint64_t claimHash(uint64_t seed, uint64_t lin, int32_t id)
+{
+    return mix64(seed * 0xd1b54a32d192ed03ULL ^ lin * 0x9e3779b97f4a7c15ULL
+                 ^ static_cast<uint64_t>(static_cast<uint32_t>(id)) * 0xc2b2ae3d27d4eb4fULL);
+}
+
+// Strict total order of the candidates for one voxel: smaller hash wins, the
+// id only breaks an exact tie of the hashes.
+inline bool claimBefore(uint64_t seed, uint64_t lin, int32_t a, int32_t b)
+{
+    const uint64_t ha = claimHash(seed, lin, a), hb = claimHash(seed, lin, b);
+    return ha < hb || (ha == hb && a < b);
+}
+
+} // anonymous namespace
+
+// One step of the automaton, independent of the thread count (BUG-021).
+// Claim phase: every front voxel offers its grain id to its free neighbours; a
+// voxel being claimed holds -id, and an atomic minimum under claimBefore()
+// keeps the best candidate whatever order the threads come in. The thread
+// that turns a 0 into a claim records the voxel, so each is recorded once.
+// Write phase: the claims become grain ids. The new front is sorted by linear
+// index. Front voxels always hold committed (positive) ids, so the candidates
+// of a voxel are exactly its neighbours on the previous front.
 template <size_t N>
 void Polycrystall::stepNeighborhood(const std::array<std::array<int32_t, 3>, N>& offsets)
 {
     const unsigned int counter_max = pow(numCubes, 3);
+    const uint64_t seed = Parameters::seed;
+    const uint64_t n = static_cast<uint64_t>(numCubes);
 
     const size_t current_size = grains.size();
-    std::vector<Coordinate> newGrains;
-    newGrains.reserve(current_size * N);
-    unsigned int local_counter = 0;
+    std::vector<uint64_t> claimed;   // linear indices of the voxels claimed in this step
 
-#pragma omp parallel reduction(+:local_counter)
+#pragma omp parallel
     {
-        std::vector<Coordinate> privateGrains;
-        privateGrains.reserve(current_size * N / omp_get_max_threads());
+        std::vector<uint64_t> privateClaimed;
 
 #pragma omp for schedule(guided) nowait
         for (size_t i = 0; i < current_size; i++)
         {
             const Coordinate& temp = grains[i];
             const int32_t x = temp.x, y = temp.y, z = temp.z;
-            const int32_t current_value = voxels[x][y][z];
+            const int32_t id = voxels[x][y][z];
+            const int32_t mine = -id;
 
-#pragma omp simd
             for (const auto& offset : offsets)
             {
                 int32_t newX = x + offset[0];
@@ -152,27 +189,55 @@ void Polycrystall::stepNeighborhood(const std::array<std::array<int32_t, 3>, N>&
                     newZ = (newZ + numCubes) % numCubes;
                 }
 
-                if (newX >= 0 && newX < numCubes &&
-                    newY >= 0 && newY < numCubes &&
-                    newZ >= 0 && newZ < numCubes)
-                {
-                    if (__sync_bool_compare_and_swap(&voxels[newX][newY][newZ], 0, current_value))
-                    {
-                        privateGrains.push_back({newX, newY, newZ});
-                        local_counter++;
+                if (newX < 0 || newX >= numCubes ||
+                    newY < 0 || newY >= numCubes ||
+                    newZ < 0 || newZ >= numCubes)
+                    continue;
+
+                int32_t* cell = &voxels[newX][newY][newZ];
+                int32_t cur = __atomic_load_n(cell, __ATOMIC_RELAXED);
+                if (cur > 0 || cur == mine) continue;   // taken earlier, or already ours
+                const uint64_t lin = (static_cast<uint64_t>(newX) * n + static_cast<uint64_t>(newY)) * n
+                                   + static_cast<uint64_t>(newZ);
+                for (;;) {
+                    if (cur == 0) {
+                        if (__atomic_compare_exchange_n(cell, &cur, mine, false,
+                                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+                            privateClaimed.push_back(lin);
+                            break;
+                        }
+                        continue;   // cur now holds the claim that came first
                     }
+                    if (cur == mine || !claimBefore(seed, lin, id, -cur)) break;
+                    if (__atomic_compare_exchange_n(cell, &cur, mine, false,
+                                                    __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+                        break;
                 }
             }
         }
 #pragma omp critical
         {
-            newGrains.insert(newGrains.end(),
-                             std::make_move_iterator(privateGrains.begin()),
-                             std::make_move_iterator(privateGrains.end()));
+            claimed.insert(claimed.end(), privateClaimed.begin(), privateClaimed.end());
         }
     }
 
-    filled_voxels += local_counter;
+    // The new front in linear-index order, whatever order the threads merged in.
+    __gnu_parallel::sort(claimed.begin(), claimed.end());
+
+    // Write phase: every claim becomes the id of the grain that won it.
+    const int64_t m = static_cast<int64_t>(claimed.size());
+    std::vector<Coordinate> newGrains(static_cast<size_t>(m));
+#pragma omp parallel for schedule(static)
+    for (int64_t i = 0; i < m; ++i) {
+        const uint64_t k = claimed[i];
+        const Coordinate c{ static_cast<int32_t>(k / (n * n)), static_cast<int32_t>((k / n) % n),
+                            static_cast<int32_t>(k % n) };
+        int32_t& v = voxels[c.x][c.y][c.z];
+        v = -v;
+        newGrains[i] = c;
+    }
+
+    filled_voxels += static_cast<unsigned int>(m);
     grains = std::move(newGrains);
     IterationNumber++;
 
@@ -231,7 +296,7 @@ static std::vector<ParamField> polycrystallSchema()
     dirField.visibleIf = "is_thin_layer";
 
     std::vector<ParamField> s = {
-        { "size",        "Cube size",     ParamField::Int,        10, 1, 500, {}, "main" },
+        { "size",        "Cube size",     ParamField::Int,        10, 1, 1000, {}, "main" },
         { "points",      "Points",        ParamField::PointsMode, 10, 1, 100000,
          { "Size", "Concentration" }, "main" },
         { "is_periodic", "Periodic cell", ParamField::Bool,       false, {}, {}, {}, "main" },

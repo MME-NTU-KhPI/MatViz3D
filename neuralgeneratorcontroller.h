@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <limits>
 #include <map>
 #include <string>
@@ -22,6 +23,7 @@
 #include "cellstiffness.h"
 #include "printability.h"
 #include "requestcheck.h"
+#include "voxelgrid.h"
 
 /**
  * @brief The "Neural" tab: target properties in, a voxel cell from the network out.
@@ -217,7 +219,7 @@ signals:
 private:
     void setCpuAlert(const QString& text);
     struct Result {
-        int32_t*** voxels = nullptr;   ///< owned until it becomes Parameters::voxels; null when no cell was made
+        std::shared_ptr<VoxelGrid> grid;   ///< the cell; becomes Parameters::grid(); null when no cell was made
         int n = 0;
         PrintabilityReport print;
         double sampleMs = 0.0, decodeMs = 0.0, checkMs = 0.0;

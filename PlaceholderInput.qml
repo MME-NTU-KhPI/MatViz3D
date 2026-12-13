@@ -1,4 +1,5 @@
 import QtQuick 2.15
+import QtQuick.Controls 2.15
 import theme 1.0
 
 Item {
@@ -12,29 +13,50 @@ Item {
 
     property string initialValue: ""
 
+    // Set by the owner when the typed text was refused (not a number, out of
+    // range): the frame turns red and invalidHint shows while editing.
+    property bool invalid: false
+    property string invalidHint: ""
+
+    ToolTip.visible: invalid && invalidHint !== "" && textInput.activeFocus
+    ToolTip.text: invalidHint
+
+    // textChanged is raised for what the user types only. Text put in from code
+    // (the initial value when the panel is rebuilt, setText) shows a value the
+    // program already holds; applying it again went through a lossy round trip
+    // and, for the points field, through the wrong unit.
+    property bool _settingFromCode: false
+
+    function _putText(t) {
+        invalid = false
+        _settingFromCode = true
+        textInput.text = t
+        _settingFromCode = false
+    }
+
     Component.onCompleted: {
         if (initialValue !== "") {
-            textInput.text = initialValue
+            _putText(initialValue)
         }
     }
 
     onInitialValueChanged: {
         if (initialValue !== "" && !textInput.activeFocus)
-            textInput.text = initialValue
+            _putText(initialValue)
     }
 
     signal textChanged(string text)
 
-    // Replaces the contents from code (and raises textChanged), for values the
-    // UI recomputes rather than the user typing them.
+    // Replaces the contents from code, for values the UI recomputes rather
+    // than the user typing them. Does not raise textChanged.
     function setText(t) {
-        textInput.text = t
+        _putText(t)
     }
 
     Rectangle {
         anchors.fill: parent
         color: Theme.c("#282828")
-        border.color: textInput.activeFocus ? "#00897b" : Theme.c("#969696")
+        border.color: root.invalid ? "#e53935" : (textInput.activeFocus ? "#00897b" : Theme.c("#969696"))
         border.width: 1
         radius: 11
 
@@ -68,7 +90,10 @@ Item {
                 }
             }
 
-            onTextChanged: root.textChanged(text)
+            onTextChanged: {
+                if (!root._settingFromCode)
+                    root.textChanged(text)
+            }
         }
     }
 }

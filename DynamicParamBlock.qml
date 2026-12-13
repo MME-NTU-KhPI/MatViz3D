@@ -64,13 +64,25 @@ Column {
                             Component {
                                 id: numberDelegate
                                 PlaceholderInput {
+                                    id: numberInput
                                     initialValue: String(f.defValue)
                                     placeholderText: String(f.defValue)
+                                    invalidHint: (f.type === 0 ? "Whole number " : "Number ")
+                                                 + (f.minValue !== undefined && f.maxValue !== undefined
+                                                    ? f.minValue + " .. " + f.maxValue : "")
+                                    // Applied only when the whole text is a
+                                    // number of the field's type inside the
+                                    // schema's range ("0,3" reads as 0.3);
+                                    // anything else is shown in red and left out.
                                     onTextChanged: (text) => {
-                                        if (text !== "") {
-                                            var val = (f.type === 0) ? parseInt(text, 10) : parseFloat(text)
-                                            schemaController.applyValue(f.key, val, f.invokeMethod)
+                                        if (text === "") {
+                                            numberInput.invalid = false
+                                            return
                                         }
+                                        var val = schemaController.parseNumber(text, f.type, f.minValue, f.maxValue)
+                                        numberInput.invalid = (val === undefined)
+                                        if (!numberInput.invalid)
+                                            schemaController.applyValue(f.key, val, f.invokeMethod)
                                     }
                                 }
                             }
@@ -90,12 +102,20 @@ Column {
                                         color: Theme.c("#282828"); radius: 11; border.color: Theme.c("#969696")
                                     }
                                     onActivated: {
-                                        schemaController.applyValue(f.key, currentText, f.invokeMethod)
+                                        // Read the field before applyValue(): a field with an
+                                        // invokeMethod makes it emit schemaChanged(), the
+                                        // Repeater rebuilds every delegate at once, and after
+                                        // that this delegate's f (modelData) is undefined
+                                        // ("Cannot read property 'action' of undefined").
+                                        const key = f.key, method = f.invokeMethod
+                                        const action = f.action, actionOnValue = f.actionOnValue
+                                        const chosen = currentText
+                                        schemaController.applyValue(key, chosen, method)
                                         // An option such as "Custom (editor)"
                                         // both selects a value and opens the
                                         // tool that produces it.
-                                        if (f.action !== "" && currentText === f.actionOnValue)
-                                            schemaController.triggerAction(f.action)
+                                        if (action && chosen === actionOnValue)
+                                            schemaController.triggerAction(action)
                                     }
                                 }
                             }
@@ -195,9 +215,12 @@ Column {
                                                 id: pointsInput
                                                 initialValue: String(f.defValue)
                                                 placeholderText: String(f.defValue)
+                                                invalidHint: Parameters.pointsMode === "density"
+                                                             ? "Concentration in (0, 100] % of the cube"
+                                                             : "Whole number 1 .. Cube size³"
                                                 onTextChanged: (text) => {
-                                                    if (text !== "")
-                                                        Parameters.processPointInput(text)
+                                                    pointsInput.invalid = (text !== "")
+                                                                          && !Parameters.processPointInput(text)
                                                 }
                                             }
                                         }

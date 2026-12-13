@@ -40,6 +40,14 @@ public:
         }
     }
 
+    // The text of a numeric panel field as the value to apply, or an invalid
+    // QVariant (undefined in QML) when it is not a number of the field's type
+    // inside [minValue, maxValue]. type is ParamField::Type (Int or Double);
+    // a decimal comma is read as a point.
+    Q_INVOKABLE QVariant parseNumber(const QString& text, int type,
+                                     const QVariant& minValue,
+                                     const QVariant& maxValue) const;
+
     // Raised by Action fields and by Enum fields whose selected option matches
     // their actionOnValue. The controller stays UI-agnostic: it says what
     // happened, QML decides what to open.

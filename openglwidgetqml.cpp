@@ -22,8 +22,6 @@
 // labels come out mirrored about the triad's horizontal axis.
 static constexpr bool kGizmoYFlip = true;
 
-RenderOpenGL* OpenGLWidgetQML::m_render = nullptr;
-
 // Corner nodes of each cube face, in the order the face is drawn (CCW seen
 // from outside). Node l sits at (l >= 4, l in {2,3,6,7}, l in {1,2,5,6}).
 // Faces: -X, +Y, +X, -Y, +Z, -Z (the order of drawCube's normals).
@@ -69,11 +67,12 @@ OpenGLWidgetQML* OpenGLWidgetQML::getInstance()
 
 QQuickFramebufferObject::Renderer *OpenGLWidgetQML::createRenderer() const
 {
-    if (m_render)
-    {
-        delete m_render;
-    }
+    // Qt owns the renderer returned here and deletes it itself when the scene
+    // graph drops the FBO node (window hidden, moved to another screen,
+    // context lost): deleting the previous one here was a double free, and
+    // the pointer left behind made every setter write into freed memory.
     m_render = new RenderOpenGL();
+    m_render->setOwnerSlot(&m_render);
     configureRenderer(m_render);
 
     // A fresh renderer starts with default overlay state and an empty glyph
@@ -370,10 +369,10 @@ OpenGLWidgetQML::~OpenGLWidgetQML()
     {
         delete timer;
     }
+    // The scene graph deletes the renderer later, on its own thread: it must
+    // not clear a pointer in this item by then.
     if (m_render)
-    {
-        //delete m_render;
-    }
+        m_render->setOwnerSlot(nullptr);
     if (instance == this)
     {
         instance = nullptr;
@@ -586,6 +585,9 @@ void OpenGLWidgetQML::setNumCubes(int numCubes)
 
 void OpenGLWidgetQML::setNumColors(int numColors)
 {
+    // Never a negative size for the resize below (std::length_error).
+    if (numColors < 0)
+        numColors = 0;
     this->numColors = numColors;
     this->colors = generateDistinctColors();
     directionFactors.resize(numColors);
@@ -1239,7 +1241,7 @@ void OpenGLWidgetQML::rebuildStreamlines()
     streamParams.palette   = colorMapPalette;
 
     // The worker captures only an immutable snapshot and a POD parameter struct:
-    // no GL singleton, no Parameters::voxels, no LoadStepManager. Per the
+    // no GL singleton, no Parameters::grid(), no LoadStepManager. Per the
     // threading convention in CLAUDE.md those are main-thread only.
     auto snap = tensorSnapshot;
     const StreamlineParams params = streamParams;
@@ -1645,10 +1647,11 @@ void OpenGLWidgetQML::calculateScene()
     isVBOupdateRequired = true;
 }
 
-void OpenGLWidgetQML::setVoxels(int32_t*** voxels, short int numCubes)
+void OpenGLWidgetQML::setVoxels(std::shared_ptr<const VoxelGrid> grid)
 {
-    this->voxels = voxels;
-    this->numCubes = numCubes;
+    m_grid = std::move(grid);
+    this->voxels = m_grid ? m_grid->rows() : nullptr;
+    this->numCubes = m_grid ? static_cast<short>(m_grid->size()) : 0;
 
     if (voxels && numCubes > 0) {
         int maxId = 0;

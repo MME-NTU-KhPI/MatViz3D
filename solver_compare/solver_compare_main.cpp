@@ -39,15 +39,13 @@
 
 #include "stressanalysis.h"       // ANSYS single-shot
 #include "stressanalysis_fft.h"   // FFT single-shot
-#include "parameters.h"           // Parameters::seed / voxels / etc.
+#include "parameters.h"           // Parameters::seed / working_directory / etc.
 #include "fft_solver_session.hpp" // FFTSolverSession (effective-C self-check)
 #include "stressresult.h"         // buildGrainOrientations, vonMisesPipeline
 
 #include <QCoreApplication>
 #include <QDir>
-#include <QFile>
 #include <QString>
-#include <QTextStream>
 
 #include <array>
 #include <cmath>
@@ -56,6 +54,7 @@
 #include <cstring>
 #include <random>
 #include <string>
+#include "numericlocale.h"
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -128,51 +127,6 @@ static int fillVoronoi(int32_t*** vox, int N, int nSeeds, unsigned int seed_stru
                 id = remap[id];
             }
     return next - 1;                              // actual grain count G
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-//  crystallization_seeds.csv  — REQUIRED by ansysWrapper::createFEfromArray8Node.
-//
-//  That routine opens this file (relative to the process working directory) and,
-//  if it is missing, warns and returns BEFORE emitting any nodes/elements — the
-//  ANSYS deck then has loads but no mesh -> "There are no nodes defined."
-//
-//  The file must contain a header line (discarded on read) followed by exactly
-//  G data rows "x,y,z".  Row count MUST equal the grain count: grain g is bound
-//  to coordinate system id (g+11), created one-per-row, so a short/long file
-//  mis-binds orientations.  The coordinates themselves are only the local-CS
-//  ORIGIN (LOCAL,cs,0,x,y,z,...) and do not affect the rotated stiffness, so we
-//  use each grain's voxel centroid — physical and guaranteed in-domain.
-// ─────────────────────────────────────────────────────────────────────────────
-static bool writeSeedsCSV(int32_t*** vox, int N, int G, const QString& path)
-{
-    std::vector<long long> sx(G + 1, 0), sy(G + 1, 0), sz(G + 1, 0), cnt(G + 1, 0);
-    for (int ix = 0; ix < N; ++ix)
-        for (int iy = 0; iy < N; ++iy)
-            for (int iz = 0; iz < N; ++iz) {
-                const int g = vox[ix][iy][iz];
-                if (g < 1 || g > G) continue;
-                sx[g] += ix; sy[g] += iy; sz[g] += iz; ++cnt[g];
-            }
-
-    QFile f(path);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-        std::printf("  [WARN] could not write %s — ANSYS mesh generation will fail.\n",
-                    path.toUtf8().constData());
-        return false;
-    }
-    QTextStream out(&f);
-    out << "x,y,z\n";                                   // header (reader skips it)
-    for (int g = 1; g <= G; ++g) {
-        const long long c = cnt[g] > 0 ? cnt[g] : 1;
-        out << (int)std::llround((double)sx[g] / c) << ","
-            << (int)std::llround((double)sy[g] / c) << ","
-            << (int)std::llround((double)sz[g] / c) << "\n";
-    }
-    f.close();
-    std::printf("  wrote %s (%d grain seeds) for ANSYS local-CS generation.\n",
-                path.toUtf8().constData(), G);
-    return true;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -299,6 +253,8 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);   // needed by ansysWrapper (QProcess etc.)
 
+    useCNumericFormat();   // numbers keep the C format (BUG-025, BUG-026)
+
     // ── defaults ────────────────────────────────────────────────────────────
     int          N        = 16;
     int          nGrainsW = 24;
@@ -341,7 +297,6 @@ int main(int argc, char** argv)
     // ── wire up the globals both solvers read ───────────────────────────────
     Parameters::seed             = seed;
     Parameters::num_threads      = 1;
-    Parameters::voxels           = vox;
     Parameters::working_directory = QDir::currentPath() + "/solver_compare_work";
     QDir().mkpath(Parameters::working_directory);
     Parameters::instance()->setSize(N);
@@ -358,11 +313,6 @@ int main(int argc, char** argv)
                 "(Zener A = %.3f)\n", 2.0 * 75.4 / (168.4 - 121.4));
     std::printf("  solver(s)       : %s\n", solver.c_str());
     std::printf("================================================================\n");
-
-    // ANSYS mesh generation reads this from the process working directory.
-    if (doANSYS) {
-        writeSeedsCSV(vox, N, G, QDir::currentPath() + "/crystallization_seeds.csv");
-    }
 
     // ── FFT effective-C self-consistency check (no ANSYS needed) ────────────
     //    Independent of the per-case single-shots: confirms the FFT solver,
@@ -435,7 +385,7 @@ int main(int argc, char** argv)
         if (doFFT) {
             StressAnalysisFFT fft;
             fft.fft_tol = tol; fft.fft_max_iter = maxit;   // C11/C12/C44 keep defaults
-            SingleShotResult r = fft.solveSingleLoadCase((short)N, (short)G, vox, eps);
+            SingleShotResult r = fft.solveSingleLoadCase((short)N, G, vox, eps);
             row.fok = r.ok;
             if (r.ok) {
                 std::memcpy(row.sf, r.macro_stress, sizeof row.sf);
@@ -451,7 +401,7 @@ int main(int argc, char** argv)
 
         if (doANSYS) {
             StressAnalysis ans;
-            SingleShotResult r = ans.solveSingleLoadCase((short)N, (short)G, vox, eps);
+            SingleShotResult r = ans.solveSingleLoadCase((short)N, G, vox, eps);
             row.aok = r.ok;
             if (r.ok) {
                 std::memcpy(row.sa, r.macro_stress, sizeof row.sa);
@@ -585,6 +535,5 @@ int main(int argc, char** argv)
     }
 
     delete3D(vox);
-    Parameters::voxels = nullptr;
     return 0;
 }

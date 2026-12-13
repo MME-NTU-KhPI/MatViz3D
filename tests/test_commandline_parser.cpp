@@ -301,6 +301,24 @@ void TestCommandlineParser::testApplyParameterValidAndInvalid()
     QVERIFY(err.contains("eps", Qt::CaseInsensitive));
 }
 
+// BUG-006 / BUG-007: a cube above VoxelGrid::kMaxSize used to overflow int in Create3D
+// (from 1291) or wrap the short edge of the algorithms (above 32767); both are refused here.
+void TestCommandlineParser::testSizeAboveTheLimitRejected()
+{
+    Parameters* params = Parameters::instance();
+    QString err;
+    QVERIFY(applyParameter("size", QString::number(VoxelGrid::kMaxSize), &err));
+    QCOMPARE(params->getSize(), VoxelGrid::kMaxSize);
+
+    params->setSize(32);
+    for (const char* v : { "1291", "1300", "40000", "65546" }) {
+        err.clear();
+        QVERIFY2(!applyParameter("size", v, &err), v);
+        QVERIFY(err.contains(QString::number(VoxelGrid::kMaxSize)));
+        QCOMPARE(params->getSize(), 32);
+    }
+}
+
 void TestCommandlineParser::testUnknownKeyRejected()
 {
     QString err;

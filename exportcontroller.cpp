@@ -1397,8 +1397,7 @@ void ExportController::savePdfTo(QQuickItem* item, const QString& fileName, bool
 bool ExportController::headlessScreenshot(const HeadlessShot& shot, QString* error)
 {
     auto fail = [error](const QString& m) { if (error) *error = m; return false; };
-    if (!Parameters::voxels) return fail(QStringLiteral("no structure to render"));
-    const int n = Parameters::instance()->getSize();
+    if (!Parameters::grid()) return fail(QStringLiteral("no structure to render"));
 
     // A 3D view without a window: the item computes the mesh and the camera
     // exactly as on screen, and renders through renderHeadless().
@@ -1410,7 +1409,7 @@ bool ExportController::headlessScreenshot(const HeadlessShot& shot, QString* err
         view.setPlotWireFrame(true);
     }
     view.setCellFrame(shot.cellFrame);
-    view.setVoxels(Parameters::voxels, static_cast<short>(n));
+    view.setVoxels(Parameters::grid());
 
     ExportController ec;
     ec.setDpi(shot.dpi > 0 ? shot.dpi : 300);
@@ -1491,8 +1490,10 @@ bool ExportController::fetchVoxels(int32_t***& voxelsOut, int& numCubesOut)
         return false;
     }
 
-    voxelsOut   = ogl->getVoxels();
-    numCubesOut = Parameters::instance()->getSize();
+    // What the 3D view shows, with that grid's own edge (not the Size field).
+    const std::shared_ptr<const VoxelGrid> grid = ogl->grid();
+    voxelsOut   = grid ? grid->rows() : nullptr;
+    numCubesOut = grid ? grid->size() : 0;
 
     if (!voxelsOut || numCubesOut <= 0) {
         emit exportFailed(tr("No structure generated — press START first"));
@@ -1623,6 +1624,10 @@ bool ExportController::writeGeometryHDF5(const QString& path, int32_t*** voxels,
     }
 
     HDF5Wrapper hdf5(fileName.toStdString());
+    if (!hdf5.isOpen()) {
+        if (error) *error = QStringLiteral("cannot open or create ") + fileName;
+        return false;
+    }
     int last_set = hdf5.readInt("/", "last_set");
     if (last_set == -1) { last_set = 1; hdf5.write("/", "last_set", last_set); }
     else                { last_set += 1; hdf5.update("/", "last_set", last_set); }
@@ -1632,7 +1637,11 @@ bool ExportController::writeGeometryHDF5(const QString& path, int32_t*** voxels,
     hdf5.write(prefix, "cubeSize",  size);
     hdf5.write(prefix, "numPoints", Parameters::instance()->getPoints());
     hdf5.write(prefix, "seed",      int(Parameters::seed));
-    saveGeometryMetadataToHDF5(hdf5, prefix);
+    saveGeometryMetadataToHDF5(hdf5, prefix, QString(), size);
+    if (!hdf5.flush()) {
+        if (error) *error = QStringLiteral("writing ") + fileName + QStringLiteral(" failed (see the log)");
+        return false;
+    }
     qDebug().noquote() << "[HDF5] geometry written to" << fileName << "group" << QString::fromStdString(prefix);
     return true;
 }
@@ -1667,11 +1676,11 @@ void ExportController::exportToHDF5()
 
     std::string prefix = ("/" + QString::number(last_set)).toStdString();
 
-    if (Parameters::voxels)
+    if (const std::shared_ptr<const VoxelGrid> grid = Parameters::grid())
     {
-        const int size = Parameters::instance()->getSize();
+        const int size = grid->size();
         const int points = Parameters::instance()->getPoints();
-        hdf5Wrapper.write(prefix, "voxels", Parameters::voxels, size);
+        hdf5Wrapper.write(prefix, "voxels", grid->rows(), size);
         hdf5Wrapper.write(prefix, "cubeSize", size);
         hdf5Wrapper.write(prefix, "numPoints", points);
         hdf5Wrapper.write(prefix, "seed", int(Parameters::seed));
@@ -1687,7 +1696,7 @@ void ExportController::exportToHDF5()
                 hdf5Wrapper.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5Wrapper, prefix);
+        saveGeometryMetadataToHDF5(hdf5Wrapper, prefix, QString(), size);
     }
 
     if (StressAnalysisController* sa = StressAnalysisController::getInstance()) {
@@ -1752,25 +1761,24 @@ void ExportController::openHDF5()
     int numPoints = lsm.getNumPoints();
     int32_t*** vox = lsm.getVoxelPtr();
 
-    if (cubeSize > 0 && vox) {
+    std::string why;
+    std::shared_ptr<const VoxelGrid> grid = (cubeSize > 0 && vox) ? VoxelGrid::copyOf(vox, cubeSize, &why) : nullptr;
+    if (cubeSize > 0 && vox && !grid) {
+        emit exportFailed(tr("Cannot show the structure: ") + QString::fromStdString(why));
+        return;
+    }
+    if (grid) {
         Parameters* p = Parameters::instance();
         p->setSize(cubeSize);
         p->setPoints(numPoints);
         Parameters::filename = fileName;
         Parameters::percolation_rank6 = -1;
 
-        if (Parameters::voxels) {
-            Parent_Algorithm::Delete3D<int32_t>(Parameters::voxels);
-        }
-        Parameters::voxels = Parent_Algorithm::Create3D<int32_t>(cubeSize, cubeSize, cubeSize);
-        for (int i = 0; i < cubeSize; i++)
-            for (int j = 0; j < cubeSize; j++)
-                for (int k = 0; k < cubeSize; k++)
-                    Parameters::voxels[i][j][k] = vox[i][j][k];
+        Parameters::setGrid(grid);
 
         if (OpenGLWidgetQML* ogl = OpenGLWidgetQML::getInstance()) {
             ogl->setNumColors(numPoints);
-            ogl->setVoxels(Parameters::voxels, cubeSize);
+            ogl->setVoxels(grid);
 
             const auto& local_cs = lsm.getLocalCS();
             if (!local_cs.empty()) {

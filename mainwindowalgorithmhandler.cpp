@@ -1,4 +1,5 @@
 #include "mainwindowalgorithmhandler.h"
+#include "ansyswrapper.h"
 #include "algorithmfactory.h"
 #include "openglwidgetqml.h"
 #include "parameters.h"
@@ -11,6 +12,7 @@
 #include <QApplication>
 #include <QMessageBox>
 #include <QDebug>
+#include <QFile>
 #include <QElapsedTimer>
 #include <cmath>
 
@@ -25,6 +27,16 @@ bool MainWindowAlgorithmHandler::validateParameters()
             QMessageBox::warning(nullptr, "Warning!", "Entered cube size is less than or equal to zero!");
         else
             qCritical() << "Cube size must be greater than zero";
+        return false;
+    }
+
+    if (params.getSize() > VoxelGrid::kMaxSize) {
+        const QString msg = QString("Cube size %1 is above the largest cube the program builds (%2).")
+                                .arg(params.getSize()).arg(VoxelGrid::kMaxSize);
+        if (OpenGLWidgetQML::getInstance())
+            QMessageBox::warning(nullptr, "Warning!", msg);
+        else
+            qCritical().noquote() << msg;
         return false;
     }
 
@@ -50,7 +62,7 @@ bool MainWindowAlgorithmHandler::validateParameters()
     return true;
 }
 
-void MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
+bool MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
 {
     clock_t start_time = clock();
 
@@ -59,10 +71,10 @@ void MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
     // pull the grid from under it.
     if (Parameters::voxelsBusy()) {
         qWarning().noquote() << "[Generator] a structure is being generated or solved; START again when that is done";
-        return;
+        return false;
     }
 
-    if (!validateParameters()) return;
+    if (!validateParameters()) return false;
 
     registerAlgorithms();
 
@@ -73,15 +85,16 @@ void MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
             QMessageBox::warning(nullptr, "Error", "Unknown algorithm selected.");
         else
             qCritical() << "Unknown algorithm:" << algorithmName;
-        return;
+        return false;
     }
 
     setAlgorithmFlags(*algorithm);
 
-    executeAlgorithm(*algorithm, algorithmName);
+    if (!executeAlgorithm(*algorithm, algorithmName)) return false;
 
     logExecutionTime(start_time);
     emit algorithmFinished();
+    return true;
 }
 
 void MainWindowAlgorithmHandler::logExecutionTime(clock_t start_time)
@@ -91,14 +104,24 @@ void MainWindowAlgorithmHandler::logExecutionTime(clock_t start_time)
     qDebug() << "Total execution time: " << elapsed_time << " seconds";
 }
 
-void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName)
+bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName)
 {
     Parameters& params = *Parameters::instance();
     OpenGLWidgetQML *ogl = OpenGLWidgetQML::getInstance();
     // The algorithm's own array becomes the grid, and updateScene() below lets the event
     // loop run while it is filled: nothing may free or replace the grid until it is done.
     Parameters::VoxelUse gridInUse;
-    Parameters::voxels = algorithm.Allocate_Memory();
+    if (!algorithm.Allocate_Memory()) {
+        const QString why = QString::fromStdString(algorithm.allocationError());
+        if (ogl)
+            QMessageBox::warning(nullptr, "Warning!", "Cannot allocate the structure: " + why);
+        else
+            qCritical().noquote() << "Cannot allocate the structure:" << why;
+        return false;
+    }
+    // The new cube becomes the program's grid now, as before; the previous one is
+    // freed once nothing holds it (the 3D view lets go in updateScene() below).
+    Parameters::setGrid(algorithm.grid());
 
     // Drop any phase table a previous run published. Only a multi-phase
     // algorithm fills this in, and a stale one left over from, say, a Composite
@@ -119,7 +142,7 @@ void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     auto updateScene = [&]() {
         if (!ogl) return;
-        ogl->setVoxels(algorithm.getVoxels(), algorithm.getNumCubes());
+        ogl->setVoxels(algorithm.grid());
         ogl->DelayFrameUpdate();
         ogl->update();
         QApplication::processEvents();
@@ -182,10 +205,29 @@ void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     auto start = std::chrono::high_resolution_clock::now();
 
+    // Closing the last window during an animation (BUG-010): updateScene()
+    // runs the close and Qt then quits the event loop, but only after this
+    // loop returns, and the loop went on to the last step with no window
+    // left. Stop at the next step instead.
+    bool windowClosed = false;
+    QMetaObject::Connection onLastClosed;
+    if (auto* gui = qobject_cast<QGuiApplication*>(QCoreApplication::instance()))
+        onLastClosed = QObject::connect(gui, &QGuiApplication::lastWindowClosed,
+                                        [&windowClosed] { windowClosed = true; });
+
+    if (params.getIsGifRecording()) {
+        qWarning().noquote() << QString("[GIF] %1: recording is on, but GIF export is not implemented "
+                                        "in this build; no frames are captured and no .gif file is written%2")
+                                    .arg(algorithmName,
+                                         params.getIsAnimation() ? QString()
+                                                                 : QString(" (animation is also off, so there "
+                                                                           "would be only one frame)"));
+    }
+
     if( params.getIsAnimation() )
     {
         updateScene();
-        while(!algorithm.getDone())
+        while(!algorithm.getDone() && !windowClosed)
         {
             algorithm.Next_Iteration();
             updateScene();
@@ -195,15 +237,21 @@ void MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     {
         algorithm.Generate_To_End();
     }
+    QObject::disconnect(onLastClosed);
+
+    if (windowClosed) {
+        qInfo().noquote() << QString("[%1] Structure generation stopped: the window was closed").arg(algorithmName);
+        algorithm.CleanUp();
+        return false;
+    }
 
     auto end = std::chrono::high_resolution_clock::now();
     const double elapsedSec = std::chrono::duration<double>(end - start).count();
     qInfo().noquote() << QString("[%1] Structure generation completed in %2 s").arg(algorithmName).arg(elapsedSec, 0, 'f', 4);
 
-    algorithm.saveSeeds();
-
     updateScene();
     algorithm.CleanUp();
+    return true;
 }
 
 void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)
@@ -216,27 +264,38 @@ void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)
     algorithm.setLayerDirection(params.getLayerDirection());
 }
 
-void MainWindowAlgorithmHandler::runStressCalculation()
+bool MainWindowAlgorithmHandler::runStressCalculation()
 {
-    if (!Parameters::voxels) {
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    if (!grid) {
         qCritical() << "No structure generated; nothing to solve";
-        return;
+        return false;
     }
+    int32_t*** const voxels = grid->rows();
 
     Parameters* p = Parameters::instance();
-    const short   numCubes  = static_cast<short>(p->getSize());
-    const short   numPoints = static_cast<short>(p->getPoints());
+    const short   numCubes  = static_cast<short>(grid->size());
+    const int     numPoints = p->getPoints();
     const QString solver    = p->getStressSolver();
     const bool    fft       = solver.compare("fft", Qt::CaseInsensitive) == 0;
     const double* eps       = p->getStressEps();
 
+    if (!fft) {
+        QString why;
+        if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {
+            qCritical().noquote() << "Stress solve refused:" << why
+                                  << "- install ANSYS (set ANSYS<ver>_DIR) or pass --solver fft";
+            return false;
+        }
+    }
+
     if (p->getStressMode().compare("single", Qt::CaseInsensitive) == 0) {
         SingleShotResult r = fft
-                                 ? StressAnalysisFFT().solveSingleLoadCase(numCubes, numPoints, Parameters::voxels, eps)
-                                 : StressAnalysis().solveSingleLoadCase(numCubes, numPoints, Parameters::voxels, eps);
+                                 ? StressAnalysisFFT().solveSingleLoadCase(numCubes, numPoints, voxels, eps)
+                                 : StressAnalysis().solveSingleLoadCase(numCubes, numPoints, voxels, eps);
         if (!r.ok) {
             qCritical() << "Solve failed:" << r.errorMessage;
-            return;
+            return false;
         }
         qInfo() << "macro stress (Pa): sx" << r.macro_stress[0] << " sy" << r.macro_stress[1]
                 << " sz" << r.macro_stress[2] << " sxy" << r.macro_stress[3]
@@ -248,8 +307,9 @@ void MainWindowAlgorithmHandler::runStressCalculation()
         const QString group = saveSingleShotResultToHDF5(filename, r, solver, Parameters::seed, eps);
         if (group.isEmpty()) {
             qCritical() << "Failed to write single-shot result to" << filename;
+            return false;
         }
-        return;
+        return true;
     }
 
     if (p->getStressMode().compare("stiffness", Qt::CaseInsensitive) == 0) {
@@ -260,37 +320,58 @@ void MainWindowAlgorithmHandler::runStressCalculation()
         // auto-incrementing /<last_set>/ group) as dataset mode, so any
         // existing reader (e.g. h5py) doesn't need special-casing.
         StiffnessMatrixResult r = fft
-            ? StressAnalysisFFT().computeStiffnessMatrix(numCubes, numPoints, Parameters::voxels)
-            : StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, Parameters::voxels);
+            ? StressAnalysisFFT().computeStiffnessMatrix(numCubes, numPoints, voxels)
+            : StressAnalysis().computeStiffnessMatrix(numCubes, numPoints, voxels);
         if (!r.ok) {
             qCritical() << "Stiffness matrix computation failed:" << r.errorMessage;
-            return;
+            return false;
         }
 
         const QString filename = Parameters::filename.length() ? Parameters::filename : "current_ls.hdf5";
         const QString group = saveStiffnessMatrixToHDF5(filename, r, solver, Parameters::seed);
         if (group.isEmpty()) {
             qCritical() << "Failed to write the stiffness matrix to" << filename;
-            return;
+            return false;
         }
 
         // (saveStiffnessMatrixToHDF5 already logs the file and group.)
         qInfo() << QString("Effective moduli (1/Sii) [Pa]: Ex=%1 Ey=%2 Ez=%3 Gxy=%4 Gyz=%5 Gxz=%6")
                         .arg(r.moduli[0], 0, 'e', 3).arg(r.moduli[1], 0, 'e', 3).arg(r.moduli[2], 0, 'e', 3)
                         .arg(r.moduli[3], 0, 'e', 3).arg(r.moduli[4], 0, 'e', 3).arg(r.moduli[5], 0, 'e', 3);
-        return;
+        return true;
     }
 
     // dataset mode -- writes HDF5 itself
-    qInfo() << "Results ->" << (Parameters::filename.length() ? Parameters::filename
-                                                              : QStringLiteral("current_ls.hdf5"));
+    const QString datasetFile = Parameters::filename.length() ? Parameters::filename
+                                                              : QStringLiteral("current_ls.hdf5");
+    qInfo() << "Results ->" << datasetFile;
+    // The dataset solvers return nothing: a run that failed, or whose file could
+    // not be written, is seen by the new group missing afterwards (BUG-017).
+    // Without --output the default file is replaced, so any group counts.
+    auto lastSet = [&datasetFile]() {
+        if (!QFile::exists(datasetFile)) return -1;
+        HDF5Wrapper h(datasetFile.toStdString(), /*readOnly=*/true);
+        return h.isOpen() ? h.readInt("/", "last_set") : -1;
+    };
+    const int setBefore = Parameters::filename.length() ? lastSet() : -1;
     if (fft) {
         StressAnalysisFFT sa;
         if (p->getNumRndLoads() > 0) sa.num_samples = p->getNumRndLoads();
-        sa.estimateStressWithFFT(numCubes, numPoints, Parameters::voxels);
+        sa.estimateStressWithFFT(numCubes, numPoints, voxels);
     } else {
         StressAnalysis sa;
         if (p->getNumRndLoads() > 0) sa.num_samples = p->getNumRndLoads();
-        sa.estimateStressWithANSYS(numCubes, numPoints, Parameters::voxels);
+        sa.estimateStressWithANSYS(numCubes, numPoints, voxels);
     }
+    const int setAfter = lastSet();
+    bool written = setAfter >= 1 && setAfter > setBefore;
+    if (written) {
+        HDF5Wrapper h(datasetFile.toStdString(), /*readOnly=*/true);
+        written = h.datasetExists("/" + std::to_string(setAfter), "voxels");
+    }
+    if (!written) {
+        qCritical() << "Dataset run failed: no new result group in" << datasetFile << "(see the log above)";
+        return false;
+    }
+    return true;
 }

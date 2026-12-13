@@ -54,6 +54,16 @@ HDF5Wrapper::HDF5Wrapper(const std::string& fileName, bool readOnly)
 }
 
 
+bool HDF5Wrapper::flush()
+{
+    if (file < 0) return false;
+    if (H5Fflush(file, H5F_SCOPE_GLOBAL) < 0) {
+        qCritical() << "HDF5: flushing the file to disk failed";
+        m_failed = true;
+    }
+    return !m_failed;
+}
+
 HDF5Wrapper::~HDF5Wrapper()
 {
     // A failed open leaves a negative id, which "if (file)" treated as valid.
@@ -103,6 +113,10 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
     }
 
     HDF5Wrapper hdf5(filename.toStdString());
+    if (!hdf5.isOpen()) {
+        qCritical() << "Cannot open or create" << filename;
+        return {};
+    }
 
     int last_set = hdf5.readInt("/", "last_set");
     if (last_set == -1) { last_set = 1; hdf5.write("/", "last_set", last_set); }
@@ -112,10 +126,10 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
     const std::string prefix = group.toStdString();
 
     // Persist geometry if voxels are available so the dataset has a valid geometry section
-    if (Parameters::voxels && Parameters::instance()->getSize() > 0) {
-        const int size = Parameters::instance()->getSize();
+    if (const std::shared_ptr<const VoxelGrid> grid = Parameters::grid()) {
+        const int size = grid->size();
         const int points = Parameters::instance()->getPoints();
-        hdf5.write(prefix, "voxels", Parameters::voxels, size);
+        hdf5.write(prefix, "voxels", grid->rows(), size);
         hdf5.write(prefix, "cubeSize", size);
         hdf5.write(prefix, "numPoints", points);
 
@@ -132,7 +146,7 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
                 hdf5.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5, prefix, solver);
+        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size());
     }
 
     std::vector<std::vector<float>> mat_S(6, std::vector<float>(6));
@@ -201,6 +215,10 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
         }
     }
 
+    if (!hdf5.flush()) {
+        qCritical() << "Writing" << filename << "group" << group << "failed";
+        return {};
+    }
     qDebug() << "Stiffness matrix ->" << filename << group;
     return group;
 }
@@ -217,6 +235,10 @@ QString saveSingleShotResultToHDF5(const QString& filename,
     }
 
     HDF5Wrapper hdf5(filename.toStdString());
+    if (!hdf5.isOpen()) {
+        qCritical() << "Cannot open or create" << filename;
+        return {};
+    }
 
     int last_set = hdf5.readInt("/", "last_set");
     if (last_set == -1) { last_set = 1; hdf5.write("/", "last_set", last_set); }
@@ -225,11 +247,12 @@ QString saveSingleShotResultToHDF5(const QString& filename,
     const QString     group  = "/" + QString::number(last_set);
     const std::string prefix = group.toStdString();
 
-    const int numCubes = Parameters::instance()->getSize();
+    const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+    const int numCubes = grid ? grid->size() : 0;
     const int numPoints = Parameters::instance()->getPoints();
 
-    if (Parameters::voxels && numCubes > 0) {
-        hdf5.write(prefix, "voxels",    Parameters::voxels, numCubes);
+    if (grid) {
+        hdf5.write(prefix, "voxels",    grid->rows(), numCubes);
         hdf5.write(prefix, "cubeSize",  numCubes);
         hdf5.write(prefix, "numPoints", numPoints);
         hdf5.write(prefix, "seed",      int(seed));
@@ -248,7 +271,7 @@ QString saveSingleShotResultToHDF5(const QString& filename,
                 hdf5.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5, prefix, solver);
+        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size());
     }
 
     const int total_columns = EpsEQV + 1; // 22
@@ -340,6 +363,10 @@ QString saveSingleShotResultToHDF5(const QString& filename,
     hdf5.write(ls_str, "results_min",    mn);
     hdf5.write(ls_str, "eps_as_loading", eps_load);
 
+    if (!hdf5.flush()) {
+        qCritical() << "Writing" << filename << "group" << group << "failed";
+        return {};
+    }
     qDebug() << "Single shot result ->" << filename << group;
     return group;
 }
@@ -385,7 +412,7 @@ void HDF5Wrapper::writeStringAttribute(const std::string& dataGroup, const std::
     hid_t space = H5Screate(H5S_SCALAR);
     hid_t attr = H5Acreate2(dataset, attrName.c_str(), type, space, H5P_DEFAULT, H5P_DEFAULT);
     if (!checkError(attr, "writeStringAttribute: Failed to create attribute " + attrName)) {
-        H5Awrite(attr, type, bytes.constData());
+        track(H5Awrite(attr, type, bytes.constData()));
         H5Aclose(attr);
     }
     H5Sclose(space);
@@ -436,7 +463,7 @@ void HDF5Wrapper::writeDoubleAttribute(const std::string& dataGroup, const std::
     hid_t space = H5Screate(H5S_SCALAR);
     hid_t attr = H5Acreate2(dataset, attrName.c_str(), H5T_NATIVE_DOUBLE, space, H5P_DEFAULT, H5P_DEFAULT);
     if (!checkError(attr, "writeDoubleAttribute: Failed to create attribute " + attrName)) {
-        H5Awrite(attr, H5T_NATIVE_DOUBLE, &value);
+        track(H5Awrite(attr, H5T_NATIVE_DOUBLE, &value));
         H5Aclose(attr);
     }
     H5Sclose(space);
@@ -482,7 +509,7 @@ void HDF5Wrapper::writeIntAttribute(const std::string& dataGroup, const std::str
     hid_t space = H5Screate(H5S_SCALAR);
     hid_t attr = H5Acreate2(object, attrName.c_str(), H5T_NATIVE_INT, space, H5P_DEFAULT, H5P_DEFAULT);
     if (!checkError(attr, "writeIntAttribute: Failed to create attribute " + attrName)) {
-        H5Awrite(attr, H5T_NATIVE_INT, &value);
+        track(H5Awrite(attr, H5T_NATIVE_INT, &value));
         H5Aclose(attr);
     }
     H5Sclose(space);
@@ -493,6 +520,7 @@ bool HDF5Wrapper::checkError(hid_t id, const std::string& message)
 {
     if (id == H5I_INVALID_HID) {
         qCritical() << message.c_str();
+        m_failed = true;
         return true;
     }
     return false;
@@ -544,7 +572,7 @@ void HDF5Wrapper::write(const std::string& dataGroup, const std::string& dataSet
         H5Gclose(group_id);
         return;
     }
-    H5Dwrite(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, data.data());
+    track(H5Dwrite(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, data.data()));
 
     H5Dclose(dataset);
     H5Sclose(dataspace);
@@ -576,7 +604,7 @@ void HDF5Wrapper::write(const std::string& dataGroup, const std::string& dataSet
         flatData.insert(flatData.end(), row.begin(), row.end());
     }
 
-    H5Dwrite(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, flatData.data());
+    track(H5Dwrite(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, flatData.data()));
 
     H5Dclose(dataset);
     H5Sclose(dataspace);
@@ -628,7 +656,7 @@ void HDF5Wrapper::write(const std::string& dataGroup, const std::string& dataSet
     }
 
     qDebug() << "Writing integer value to dataset...";
-    herr_t status = H5Dwrite(dataset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &data);
+    herr_t status = track(H5Dwrite(dataset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &data));
     if (status < 0) {
         qCritical() << "Error writing to dataset.";
     } else {
@@ -666,7 +694,7 @@ void HDF5Wrapper::write(const std::string& dataGroup, const std::string& dataSet
         H5Gclose(group_id);
         return;
     }
-    H5Dwrite(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &data);
+    track(H5Dwrite(dataset, H5T_NATIVE_FLOAT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &data));
     H5Dclose(dataset);
     H5Sclose(dataspace);
     H5Gclose(group_id);
@@ -695,7 +723,7 @@ void HDF5Wrapper::write(const std::string& dataGroup, const std::string& dataSet
         H5Gclose(group_id);
         return;
     }
-    H5Dwrite(dataset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, &data);
+    track(H5Dwrite(dataset, H5T_NATIVE_DOUBLE, H5S_ALL, H5S_ALL, H5P_DEFAULT, &data));
     H5Dclose(dataset);
     H5Sclose(dataspace);
     H5Gclose(group_id);
@@ -726,7 +754,7 @@ void HDF5Wrapper::write(const std::string& dataGroup, const std::string& dataSet
         H5Gclose(group_id);
         return;
     }
-    H5Dwrite(dataset, H5T_NATIVE_CHAR, H5S_ALL, H5S_ALL, H5P_DEFAULT, byteArray.data());
+    track(H5Dwrite(dataset, H5T_NATIVE_CHAR, H5S_ALL, H5S_ALL, H5P_DEFAULT, byteArray.data()));
 
     H5Dclose(dataset);
     H5Sclose(dataspace);
@@ -793,7 +821,7 @@ void HDF5Wrapper::write(const std::string& dataGroup, const std::string& dataSet
                 buffer[i * size * size + j * size + k] = voxels[i][j][k];
 
     qDebug() << "Writing data to dataset...";
-    herr_t status = H5Dwrite(dataset_id, H5T_STD_I32LE, H5S_ALL, H5S_ALL, H5P_DEFAULT, buffer.data());
+    herr_t status = track(H5Dwrite(dataset_id, H5T_STD_I32LE, H5S_ALL, H5S_ALL, H5P_DEFAULT, buffer.data()));
     if (status < 0) {
         qCritical() << "Error writing to dataset.";
     } else {
@@ -1008,22 +1036,24 @@ std::vector<std::string> HDF5Wrapper::listDataGroups()
 void HDF5Wrapper::update(const std::string& dataGroup, const std::string& dataSetName, int newValue)
 {
     hid_t dataset = H5Dopen(file, (dataGroup + "/" + dataSetName).c_str(), H5P_DEFAULT);
-    H5Dwrite(dataset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &newValue);
+    track(H5Dwrite(dataset, H5T_NATIVE_INT, H5S_ALL, H5S_ALL, H5P_DEFAULT, &newValue));
     H5Dclose(dataset);
 }
 
-void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver)
+void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver, int cubeSizeIn)
 {
     Parameters* p = Parameters::instance();
     if (!p) return;
 
     QString algo = p->getAlgorithm();
     if (algo.isEmpty()) algo = QStringLiteral("Voronoi");
+    // The edge of the cube written next to this metadata, not the Size field.
+    const int cubeSize = cubeSizeIn > 0 ? cubeSizeIn : p->getSize();
 
     // Top-level dataset identification
     hdf5.write(prefix, "algorithm", algo);
     hdf5.write(prefix, "seed",      int(p->getSeed()));
-    hdf5.write(prefix, "cubeSize",  p->getSize());
+    hdf5.write(prefix, "cubeSize",  cubeSize);
     hdf5.write(prefix, "numPoints", p->getPoints());
     if (!solver.isEmpty()) {
         hdf5.write(prefix, "solver", solver);
@@ -1033,7 +1063,7 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     const std::string geomGroup = prefix + "/geometry";
     hdf5.write(geomGroup, "algorithm",    algo);
     hdf5.write(geomGroup, "seed",         int(p->getSeed()));
-    hdf5.write(geomGroup, "cubeSize",     p->getSize());
+    hdf5.write(geomGroup, "cubeSize",     cubeSize);
     hdf5.write(geomGroup, "numPoints",    p->getPoints());
     hdf5.write(geomGroup, "points_mode",  p->getPointsMode());
     hdf5.write(geomGroup, "is_periodic",  p->getIsPeriodic() ? 1 : 0);
@@ -1049,7 +1079,7 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     QJsonObject rootObj;
     rootObj["algorithm"]    = algo;
     rootObj["seed"]         = static_cast<qint64>(p->getSeed());
-    rootObj["cubeSize"]     = p->getSize();
+    rootObj["cubeSize"]     = cubeSize;
     rootObj["numPoints"]    = p->getPoints();
     rootObj["points_mode"]  = p->getPointsMode();
     rootObj["is_periodic"]  = p->getIsPeriodic();
@@ -1058,7 +1088,7 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
 
     QJsonObject paramsObj;
     QString summaryStr = QString("%1 (Size: %2³, Points: %3, Seed: %4")
-        .arg(algo).arg(p->getSize()).arg(p->getPoints()).arg(p->getSeed());
+        .arg(algo).arg(cubeSize).arg(p->getPoints()).arg(p->getSeed());
 
     std::vector<ParamField> schema = AlgorithmFactory::instance().schemaFor(algo);
     for (const auto& f : schema) {

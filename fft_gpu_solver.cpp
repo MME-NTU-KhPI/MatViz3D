@@ -1395,6 +1395,11 @@ bool solveChunk(Context& c, const Batch& bt, int first, int count, const std::ve
 
 } // namespace
 
+std::string kernelSource(int n, int pairs)
+{
+    return generatedSource(n, pairs, /*qtable=*/0, /*lines=*/1, /*wg=*/64, /*groups=*/1);
+}
+
 Device device()
 {
     return context().info;

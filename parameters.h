@@ -11,6 +11,8 @@
 #include "phasematerial.h"
 #include "printability.h"
 #include "mycelium.h"
+#include "voxelgrid.h"
+#include <memory>
 
 class Parameters : public QObject
 {
@@ -326,7 +328,15 @@ public:
     Q_INVOKABLE void setMaterial1(const QString& value);
     Q_INVOKABLE void setMaterial2(const QString& value);
 
-    Q_INVOKABLE void processPointInput(const QString &text);
+    /**
+     * @brief Applies the points field: a count under "count", a percentage of
+     *        the cube volume under "density".
+     *
+     * Refused, with points left as they were, unless the result is a whole
+     * number of seeds in 1 .. size^3 (a concentration in (0, 100]).
+     * @return whether the text was taken.
+     */
+    Q_INVOKABLE bool processPointInput(const QString &text);
 
     /**
      * @brief The current point count expressed in the units of the current
@@ -654,7 +664,13 @@ public:
 
     static Parameters* m_instance;
 
-    static int32_t*** voxels;
+    /// The structure the program works on (null: none yet), with its own edge
+    /// (grid()->size(), which the Size field does not change): every reader
+    /// takes the size from here. A worker takes a copy of the pointer before it
+    /// starts. setGrid() replaces it; the old cube is freed when its last user
+    /// lets go. Main thread only.
+    static std::shared_ptr<const VoxelGrid> grid() { return s_grid; }
+    static void setGrid(std::shared_ptr<const VoxelGrid> g);
 
     /// The grid above is in use by something that keeps its pointer while the
     /// event loop runs: a structure generation (its own array is the grid, and it
@@ -678,6 +694,7 @@ public:
         VoxelUse& operator=(const VoxelUse&) = delete;
     };
     static int voxelUsers;
+    static std::shared_ptr<const VoxelGrid> s_grid;
 
     static unsigned int seed;
     static SeedMethod seed_method;

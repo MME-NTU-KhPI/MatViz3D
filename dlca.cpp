@@ -5,7 +5,6 @@
 #include "periodic_wrap.hpp"
 #include <algorithm>
 #include <cstdlib>
-#include <fstream>
 #include <numeric>
 #include <random>
 #include <QDebug>
@@ -181,10 +180,6 @@ DLCA::DLCA(short int numCubes, int numColors)
     this->numColors = numColors;
 }
 
-void DLCA::saveSeeds()
-{
-}
-
 void DLCA::CleanUp()
 {
     Parent_Algorithm::CleanUp();
@@ -199,11 +194,6 @@ void DLCA::Initialization(bool /*isWaveGeneration*/)
     aggregates.clear();
     seedPoints.clear();
     IterationNumber = 0;
-
-    std::ofstream file("crystallization_seeds.csv");
-    if (file.is_open()) {
-        file << "x,y,z,color\n";
-    }
 
     int successfully_placed = 0;
 
@@ -244,19 +234,12 @@ void DLCA::Initialization(bool /*isWaveGeneration*/)
 
         voxels[a.x][a.y][a.z] = i + 1;
         seedPoints.push_back(a);
-        if (file.is_open()) {
-            file << a.x << "," << a.y << "," << a.z << "," << (i + 1) << "\n";
-        }
         successfully_placed++;
 
         DLCA_Aggregate aggr(voxels, numCubes);
         aggr.id = i + 1;
         aggr.aggr.push_back(a);
         this->aggregates.push_back(aggr);
-    }
-
-    if (file.is_open()) {
-        file.close();
     }
 
     m_prevClusters = aggregates.size();
@@ -431,7 +414,7 @@ void DLCA::Generate_To_End()
 static std::vector<ParamField> dlcaSchema()
 {
     std::vector<ParamField> s = {
-        { "size",   "Cube size", ParamField::Int, 10, 1, 500, {}, "main" },
+        { "size",   "Cube size", ParamField::Int, 10, 1, 1000, {}, "main" },
         { "points", "Points",    ParamField::PointsMode, 10, 1, 100000,
          { "Size", "Concentration" }, "main" },
     };

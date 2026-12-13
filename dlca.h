@@ -34,7 +34,6 @@ class DLCA : public Parent_Algorithm {
 public:
     DLCA(short int numCubes, int numColors);
     DLCA(int cubeSize);
-    void saveSeeds() override;
     void Next_Iteration() override;
     void Generate_To_End() override;
     void Initialization(bool isWaveGeneration) override;

@@ -33,7 +33,8 @@ static const int S_MAP[6][6] = {
     {5,  10, 14, 17, 19, 20}
 };
 
-ansysWrapper::ansysWrapper(bool isBatch, bool initAnsys)
+ansysWrapper::ansysWrapper(bool isBatch, bool initAnsys,
+                           const std::vector<TextureLibrary::Component>* texture)
 {
     m_kpid = 1;
     m_apdl = "";
@@ -56,10 +57,12 @@ ansysWrapper::ansysWrapper(bool isBatch, bool initAnsys)
         defaultArgs();
     }
     this->seed = Parameters::instance()->getSeed();
-    if (!Parameters::textureComponents.empty()) {
-        setTextureComponents(Parameters::textureComponents);
+    const std::vector<TextureLibrary::Component>& tex =
+        texture ? *texture : Parameters::textureComponents;
+    if (!tex.empty()) {
+        setTextureComponents(tex);
         qDebug() << "ansysWrapper: texture applied,"
-                 << Parameters::textureComponents.size() << "component(s)";
+                 << tex.size() << "component(s)";
     }
 }
 
@@ -141,9 +144,24 @@ bool ansysWrapper::run(QString apdl)
     qDebug() << "Ansys path and arguments: " << m_arg;
     qDebug() << "Ansys executable " << m_pathToAns;
 
+    if (m_pathToAns.isEmpty())
+    {
+        qCritical() << "ANSYS is not available; the input file was written, nothing was run:" << fileName;
+        return false;
+    }
+
     QProcess pr;
     pr.setWorkingDirectory(m_projectPath);
     pr.start(m_pathToAns, m_arg);
+
+    // A program that never started used to send the loop below spinning at
+    // 100 % CPU (waitForFinished() returns false at once for it), and its exit
+    // code 0 would then have counted as success.
+    if (!pr.waitForStarted(60000))
+    {
+        qCritical().noquote() << "ANSYS did not start:" << m_pathToAns << "-" << pr.errorString();
+        return false;
+    }
 
     QString monitorFilePath = m_projectPath + "/" + m_jobName + ".mntr";
     QFile monitorFile(monitorFilePath);
@@ -151,6 +169,8 @@ bool ansysWrapper::run(QString apdl)
     QString lastLine, oldLastLine;
     while (!pr.waitForFinished(1000)) // Check every second
     {
+        if (pr.state() == QProcess::NotRunning)
+            break;   // ended without "finished" (crash, read error): waitForFinished() no longer waits
         if (monitorFile.exists() && monitorFile.open(QIODevice::ReadOnly | QIODevice::Text))
         {
             QTextStream in(&monitorFile);
@@ -202,6 +222,11 @@ bool ansysWrapper::run(QString apdl)
         qDebug() << "[applyPeriodicBC/run] [DEBUG] could not open output.dat at" << (m_projectPath + "/" + OUTPUTFILE);
     }
 
+    if (pr.exitStatus() != QProcess::NormalExit)
+    {
+        qCritical().noquote() << "ANSYS ended abnormally:" << pr.errorString();
+        return false;
+    }
     bool status = pr.exitCode() == 0 || pr.exitCode() == 8;
     return status;
 }
@@ -238,7 +263,7 @@ QString ansysWrapper::exitCodeToText(int retcode)
     return exitcodes[retcode];
 }
 
-QString ansysWrapper::ansysSysDir() const
+QString ansysWrapper::ansysSysDir()
 {
     QString sysdir = qEnvironmentVariable("ANSYS_SYSDIR");
     if (sysdir.isEmpty())
@@ -490,36 +515,29 @@ void ansysWrapper::createFEfromArray8Node(int32_t*** voxels, short int numCubes,
     this->ansys_to_voxel_map.clear();
     this->m_numCubes = numCubes;
     m_weakSpringDone = false;   // new mesh -> springs must be created again
-    QVector<QVector<int>> seedsData;
-    QFile file("crystallization_seeds.csv");
-
-    if (file.open(QIODevice::ReadOnly | QIODevice::Text))
-    {
-        QTextStream in(&file);
-        QString header = in.readLine();
-
-        while (!in.atEnd())
-        {
-            QString line = in.readLine();
-            QStringList parts = line.split(',');
-
-            if (parts.size() >= 3)
+    // One local coordinate system per grain id, 0 .. the largest id in the
+    // grid, each at its grain's centroid. Both used to come from
+    // crystallization_seeds.csv in the working directory, written by the last
+    // generation: a cell opened from HDF5 / Dataset / Neural, or a directory
+    // the file could not be written to, meshed with another structure's seed
+    // count (grains past it fell back to the global CS, i.e. lost their
+    // orientation), and without the file no element was created at all. ESYS
+    // takes only the orientation of a Cartesian CS, so the origin is
+    // informational (where ANSYS draws the triad).
+    int32_t maxGrain = 0;
+    for (int i = 0; i < numCubes; i++)
+        for (int j = 0; j < numCubes; j++)
+            for (int k = 0; k < numCubes; k++)
+                maxGrain = std::max(maxGrain, voxels[i][j][k]);
+    std::vector<std::array<double, 4>> centroid(size_t(maxGrain) + 1, { 0.0, 0.0, 0.0, 0.0 });
+    for (int i = 0; i < numCubes; i++)
+        for (int j = 0; j < numCubes; j++)
+            for (int k = 0; k < numCubes; k++)
             {
-                QVector<int> seed;
-                for (int i = 0; i < 3; ++i)
-                    seed.push_back(parts[i].toInt());
-                seedsData.push_back(seed);
+                const int32_t g = voxels[i][j][k];
+                if (g <= 0) continue;
+                centroid[g][0] += i; centroid[g][1] += j; centroid[g][2] += k; centroid[g][3] += 1.0;
             }
-        }
-        file.close();
-    }
-    else
-    {
-        qWarning() << "Failed to open crystallization_seeds.csv";
-        return;
-    }
-
-    int actualSeedsCount = seedsData.size();
 
     m_texture.setSeed(this->seed);
     if (!m_useCustomTexture) {
@@ -527,15 +545,15 @@ void ansysWrapper::createFEfromArray8Node(int32_t*** voxels, short int numCubes,
                                                 : TextureLibrary::Mode::Cube);
     }
 
-    for (int i = 0; i < actualSeedsCount + 1; ++i)
+    for (int i = 0; i <= maxGrain; ++i)
     {
         double x = 0, y = 0, z = 0;
 
-        if (i != 0)
+        if (i != 0 && centroid[i][3] > 0)
         {
-            x = seedsData[i - 1][0];
-            y = seedsData[i - 1][1];
-            z = seedsData[i - 1][2];
+            x = centroid[i][0] / centroid[i][3];
+            y = centroid[i][1] / centroid[i][3];
+            z = centroid[i][2] / centroid[i][3];
         }
 
         qDebug() << x << y << z;
@@ -1237,40 +1255,63 @@ void ansysWrapper::findNp()
     }
 }
 
-void ansysWrapper::findPathVersion()
+bool ansysWrapper::locateAnsys(QString* executable, int* version, QString* reason)
 {
     QString env;
-    m_ansVersion = -1;
+    int found = -1;
     for (int i = ANS_HI_VER; i >= ANS_LOW_VER; i--)
     {
-        QString envName = "ANSYS" + QString::number(i) + "_DIR";
-        bool ok = qEnvironmentVariableIsSet(envName.toLatin1().data());
-        if (ok)
+        const QString envName = "ANSYS" + QString::number(i) + "_DIR";
+        if (qEnvironmentVariableIsSet(envName.toLatin1().data()))
         {
             env = qEnvironmentVariable(envName.toLatin1().data());
-            qDebug() << "Ansys is found";
-            qDebug() << "\tAnsys version: " << i << "\n" <<
-                "\tAnsys path: " << env;
-            m_ansVersion = i;
+            found = i;
             break;
         }
     }
+    if (version) *version = found;
+    if (found == -1)
+    {
+        if (executable) executable->clear();
+        if (reason)
+            *reason = QString("ANSYS not found: none of ANSYS%1_DIR .. ANSYS%2_DIR is set")
+                          .arg(ANS_HI_VER).arg(ANS_LOW_VER);
+        return false;
+    }
+
+    QString exe = env + QString(QDir::separator()) + "bin" + QString(QDir::separator());
+    exe += ansysSysDir();
+    exe += QString(QDir::separator()) + "ansys" + QString::number(found);
+    #if (defined (_WIN32) || defined (_WIN64))
+        exe += ".exe";
+    #endif
+    if (executable) *executable = exe;
+
+    const QFileInfo info(exe);
+    if (!info.isFile() || !info.isExecutable())
+    {
+        if (reason)
+            *reason = QString("ANSYS executable not found: %1 (from ANSYS%2_DIR)").arg(exe).arg(found);
+        return false;
+    }
+    return true;
+}
+
+void ansysWrapper::findPathVersion()
+{
+    // No ANSYS used to be std::terminate() here, from inside the solver worker.
+    // Now the wrapper is left without a path and run() refuses; the callers
+    // check locateAnsys() before they start a solve at all.
+    QString reason;
+    locateAnsys(&m_pathToAns, &m_ansVersion, &reason);
     if (m_ansVersion == -1)
     {
-        qCritical() << "Ansys not found";
-        std::terminate();
+        qCritical().noquote() << reason;
         return;
     }
-    assert(m_ansVersion != -1);
-    env += QString(QDir::separator()) + "bin" + QString(QDir::separator());
-    m_pathToAns = env;
-
-    m_pathToAns += ansysSysDir();
-
-    m_pathToAns += QString(QDir::separator()) + "ansys" + QString::number(m_ansVersion);
-    #if (defined (_WIN32) || defined (_WIN64))
-        m_pathToAns += ".exe";
-    #endif
+    qDebug() << "Ansys is found";
+    qDebug() << "\tAnsys version: " << m_ansVersion << "\n" <<
+        "\tAnsys path: " << m_pathToAns;
 }
 
 int ansysWrapper::kp(double x, double y)
@@ -1761,7 +1802,7 @@ void ansysWrapper::generate_random_angles(double *angl, bool in_deg, double epsi
     }
 }
 
-void ansysWrapper::load_loadstep(int num)
+bool ansysWrapper::load_loadstep(int num)
 {
     const int num_columns = 19;   // ID;X;Y;Z;UX;UY;UZ;SX;SY;SZ;SXY;SYZ;SXZ;EpsX;EpsY;EpsZ;EpsXY;EpsYZ;EpsXZ (raw CSV)
     // SEQV/USUM/EpsEQV (tensor_components indices 19-21) aren't in the CSV --
@@ -1770,11 +1811,25 @@ void ansysWrapper::load_loadstep(int num)
     // reading out of bounds.
     const int total_columns = EpsEQV + 1; // 22
     QString path_to_file = tempDir.filePath(QString("ls_")+QString::number(num)+".csv");
+
+    // A failed read leaves no table behind: the callers index the averages
+    // (SX..SXZ), and an empty or stale table there read out of bounds - ANSYS
+    // ending with 0 / 8 but writing no results crashed calculateElasticProperties().
+    this->loadstep_results.clear();
+    this->loadstep_results_avg.clear();
+    this->loadstep_results_max.clear();
+    this->loadstep_results_min.clear();
+
     QFile file(path_to_file);
+    if (!file.exists() || file.size() == 0)
+    {
+        qCritical() << "ANSYS results missing or empty:" << path_to_file;
+        return false;
+    }
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
     {
         qCritical() << "Can not open file to read results. Path to file: " << path_to_file;
-        return;
+        return false;
     }
     int i = 0;
     QByteArray parts[num_columns]; // ID;X;Y;Z;UX;UY;UZ;SX;SY;SZ;SXY;SYZ;SXZ;EpsX;EpsY;EpsZ;EpsXY;EpsYZ;EpsXZ
@@ -1804,6 +1859,12 @@ void ansysWrapper::load_loadstep(int num)
         row[SEQV]   = float(vonMisesPipeline(s));
         row[USUM]   = float(std::sqrt(double(row[UX])*row[UX] + double(row[UY])*row[UY] + double(row[UZ])*row[UZ]));
         row[EpsEQV] = float(eqvStrainPipeline(e));
+    }
+
+    if (this->loadstep_results.empty())
+    {
+        qCritical() << "ANSYS results have no data rows:" << path_to_file;
+        return false;
     }
 
     this->loadstep_results_avg.clear();
@@ -1849,7 +1910,7 @@ void ansysWrapper::load_loadstep(int num)
     if (total_weight <= 0.0)
     {
         qCritical() << "load_loadstep: total_weight <= 0! Check the filtering or the CSV file.";
-        return;
+        return false;
     }
 
     for (int j = 0; j < total_columns; j++)
@@ -1940,6 +2001,7 @@ void ansysWrapper::load_loadstep(int num)
     // qDebug() << "  "<< min[SXY] << min[SY]  << min[SYZ];
     // qDebug() << "  "<< min[SXZ] << min[SYZ] << min[SZ];
     // qDebug() << "\n";
+    return true;
 }
 
 float ansysWrapper::scaleValue01(float val, int component)
@@ -2013,7 +2075,10 @@ ansysWrapper::ElasticProperties ansysWrapper::calculateElasticProperties()
 
     for (int k = 0; k < numSteps; ++k) {
         // Let's make sure that the data is loaded for the step k+1
-        this->load_loadstep(k + 1);
+        if (!this->load_loadstep(k + 1) || (int)this->loadstep_results_avg.size() <= SXZ) {
+            qCritical() << "Elastic properties: no results for load step" << (k + 1);
+            return res;
+        }
         auto& avg = this->loadstep_results_avg;     // Stresses (Sigma) - these are our ‘coefficients’
         auto& load = this->eps_as_loading[k];       // Deformations (Eps) - these are our ‘values’
 

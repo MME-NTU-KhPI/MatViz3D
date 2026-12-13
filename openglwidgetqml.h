@@ -12,6 +12,7 @@
 #include "colormap.hpp"
 #include "renderopengl.h"
 #include "stressresult.h"
+#include "voxelgrid.h"
 #include "tensorfieldsnapshot.h"
 #include "tensorglyphbuilder.h"
 
@@ -30,7 +31,10 @@ class OpenGLWidgetQML : public QQuickFramebufferObject {
     Q_PROPERTY(QColor backgroundColor READ backgroundColor WRITE setBackgroundColor NOTIFY backgroundColorChanged)
 
 protected:
-    static RenderOpenGL* m_render;
+    // The renderer the scene graph made for this item. Qt owns and deletes it
+    // (with the FBO node); its destructor clears this pointer (BUG-014).
+    // Per item: the headless screenshot builds a second OpenGLWidgetQML.
+    mutable RenderOpenGL* m_render = nullptr;
     static OpenGLWidgetQML* instance;
 public:
     explicit OpenGLWidgetQML(QQuickItem *parent = nullptr);
@@ -39,17 +43,20 @@ public:
 
     static OpenGLWidgetQML* getInstance();
     /**
-     * Set the voxel data.
-     * @param voxels 3D array of voxel data.
-     * @param numCubes Number of cubes per dimension.
+     * Show a voxel cube. The view keeps the grid alive while it shows it, so the
+     * program may replace Parameters::grid() without freeing what is drawn.
+     * @param grid the cube (null clears the view).
      */
-    void setVoxels(int32_t*** voxels, short int numCubes);
+    void setVoxels(std::shared_ptr<const VoxelGrid> grid);
 
     /**
      * Retrieve the voxel data.
      * @return Pointer to the 3D voxel array.
      */
     int32_t*** getVoxels();
+
+    /** The grid the view shows (null: none); its size() is the shown cube's edge. */
+    std::shared_ptr<const VoxelGrid> grid() const { return m_grid; }
 
     /**
      * Render the scene off-screen at `pixelSize` (a real render, not a rescale
@@ -408,6 +415,7 @@ protected:
     float distanceFactor = 0;
 
     int32_t*** voxels;
+    std::shared_ptr<const VoxelGrid> m_grid;   ///< what `voxels` points into
     short int numCubes;
     int numColors;
 

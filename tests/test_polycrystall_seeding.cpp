@@ -28,14 +28,6 @@ public:
         Allocate_Memory();
     }
 
-    ~TestableParentAlgorithm() override
-    {
-        if (voxels) {
-            Delete3D(voxels);
-            voxels = nullptr;
-        }
-    }
-
     void Next_Iteration() override {}
 };
 

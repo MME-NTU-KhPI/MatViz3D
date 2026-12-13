@@ -71,7 +71,7 @@ protected:
     void findNp();
     void defaultArgs();
     QString ansysProduct() const;
-    QString ansysSysDir() const;
+    static QString ansysSysDir();
 
     QString mergeVector(QString prefix, std::vector<double> vec);
 
@@ -95,7 +95,17 @@ protected:
     unsigned int seed;
 
 public:
-    ansysWrapper(bool isBatch = true, bool initAnsys = true);
+    // texture: the texture to sample from when no shared orientations are
+    // passed; nullptr reads Parameters::textureComponents (main thread only).
+    ansysWrapper(bool isBatch = true, bool initAnsys = true,
+                 const std::vector<TextureLibrary::Component>* texture = nullptr);
+
+    // Where ANSYS is: the newest ANSYS<ver>_DIR that is set, and the solver
+    // executable under it. false, with the reason, when no variable is set or
+    // the executable is not there; callers check this before a solve starts.
+    // executable / version are filled in whenever a variable is set.
+    static bool locateAnsys(QString* executable = nullptr, int* version = nullptr,
+                            QString* reason = nullptr);
 
     void setWorkingDirectory(QString path);
     void setSeed(unsigned int seed);
@@ -235,7 +245,7 @@ public:
     void prep7();
     void clearBC();
     void saveAll();
-    void load_loadstep(int num);
+    bool load_loadstep(int num);   // false: results file missing, empty or unreadable (logged)
 
     // Element-averaged S/EPTO, as a fix for the bias in load_loadstep()'s
     // node-weighted average (nodal S/EPTO is extrapolated-and-smoothed

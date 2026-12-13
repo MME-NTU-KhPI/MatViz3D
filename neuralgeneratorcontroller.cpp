@@ -143,7 +143,6 @@ NeuralGeneratorController::~NeuralGeneratorController()
     if (m_solving) m_solveWatcher.waitForFinished();
     if (!m_busy) return;
     m_watcher.waitForFinished();
-    if (int32_t*** v = m_watcher.result().voxels) Parent_Algorithm::Delete3D<int32_t>(v);
 }
 
 QString NeuralGeneratorController::modelInfo() const
@@ -334,12 +333,11 @@ void NeuralGeneratorController::generate(const QVariantMap& condition)
             r.predictMs = double(timer.nsecsElapsed()) / 1e6;
             timer.restart();
         }
-        r.voxels = Parent_Algorithm::Create3D<int32_t>(n, n, n);
-        for (int i = 0; i < n; ++i)
-            for (int j = 0; j < n; ++j)
-                for (int k = 0; k < n; ++k)
-                    r.voxels[i][j][k] = solid[(size_t(i) * n + j) * n + k];
-        r.print = checkPrintability(r.voxels, n, thresholds);
+        r.grid = VoxelGrid::create(n);
+        if (!r.grid) return r;
+        for (size_t v = 0; v < r.grid->voxelCount(); ++v)
+            r.grid->data()[v] = solid[v];
+        r.print = checkPrintability(r.grid->rows(), n, thresholds);
         r.checkMs = double(timer.nsecsElapsed()) / 1e6;
         return r;
     }));
@@ -349,7 +347,7 @@ void NeuralGeneratorController::finish()
 {
     const Result r = m_watcher.result();
     m_step = 0;
-    if (!r.voxels) {
+    if (!r.grid) {
         // No cell: the weights could not be read (or the program is closing). The view keeps what it shows.
         m_message = r.error;
         if (!r.error.isEmpty()) qWarning().noquote() << "[Neural]" << r.error;
@@ -397,18 +395,16 @@ void NeuralGeneratorController::finish()
     OpenGLWidgetQML* ogl = OpenGLWidgetQML::getInstance();
     // A stress field of the previous structure does not belong to this one.
     if (ogl && ogl->hasField()) ogl->clearFieldVisualization();
-    int32_t*** old = Parameters::voxels;
-    Parameters::voxels = r.voxels;
+    Parameters::setGrid(r.grid);
     if (ogl) {
         ogl->setNumColors(1);
-        ogl->setVoxels(Parameters::voxels, static_cast<short>(n));
+        ogl->setVoxels(r.grid);
         ogl->setGrainOrientations({});
     }
-    if (old) Parent_Algorithm::Delete3D<int32_t>(old);
     if (m_afterShow) m_afterShow();
 
     // What compare() needs of this cell: its voxels, its material and what was asked, in the units of the form.
-    m_cell = cellstiff::occupancy(r.voxels, n);
+    m_cell = cellstiff::occupancy(r.grid->rows(), n);
     m_cellN = n;
     m_cellDensity = double(std::count(m_cell.begin(), m_cell.end(), uint8_t(1))) / double(m_cell.size());
     m_cellLaw = { material.value(QStringLiteral("e_gpa"), 2.0).toDouble(), material.value(QStringLiteral("nu"), 0.38).toDouble(),

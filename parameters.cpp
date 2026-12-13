@@ -9,10 +9,17 @@
 #include <QPointer>
 #include <QTimer>
 #include <utility>
+#include <limits>
+#include <cmath>
 
 Parameters* Parameters::m_instance = nullptr;
 
-int32_t*** Parameters::voxels;
+std::shared_ptr<const VoxelGrid> Parameters::s_grid;
+
+void Parameters::setGrid(std::shared_ptr<const VoxelGrid> g)
+{
+    s_grid = std::move(g);
+}
 int Parameters::voxelUsers = 0;
 
 namespace {
@@ -454,36 +461,49 @@ void Parameters::resetDefaults()
     percolation_rank6 = -1;
 }
 
-void Parameters::processPointInput(const QString &text)
+bool Parameters::processPointInput(const QString &text)
 {
     bool ok = false;
-    OpenGLWidgetQML *ogl = OpenGLWidgetQML::getInstance();
+    const long long volume = static_cast<long long>(size) * size * size;
+    long long count = 0;
 
     if (getPointsMode() == "count")
     {
-        points = text.toInt(&ok);
-        if (ok && ogl != nullptr)
-        {
-            ogl->setNumColors(points);
-        }
+        count = text.trimmed().toLongLong(&ok);
     }
     else if (getPointsMode() == "density")
     {
-        double concentration = text.toDouble(&ok);
+        const double concentration = text.trimmed().replace(QLatin1Char(','), QLatin1Char('.')).toDouble(&ok);
+        ok = ok && std::isfinite(concentration) && concentration > 0.0 && concentration <= 100.0;
+        // Rounded, not truncated: pointsDisplayValue() converts the other
+        // way, and truncation made a count lose a point on every trip
+        // through the concentration field.
         if (ok)
-        {
-            const double volume = std::pow(static_cast<double>(size), 3);
-            // Rounded, not truncated: pointsDisplayValue() converts the other
-            // way, and truncation made a count lose a point on every trip
-            // through the concentration field.
-            points = static_cast<int>(std::lround(concentration * volume / 100.0));
-            if (ogl)
-                ogl->setNumColors(points);
-        }
-        qDebug() << "Calculated Points:" << points;
+            count = std::llround(concentration * static_cast<double>(volume) / 100.0);
     }
 
+    // A seed per voxel at most, and at least one. Anything else used to go
+    // straight into points and setNumColors(): a negative count (or one past
+    // INT_MAX, which wrapped negative) threw std::length_error out of the
+    // palette resize and terminated the program while the user was typing.
+    if (!ok || count < 1 || count > volume || count > std::numeric_limits<int>::max())
+    {
+        qWarning().noquote() << QString("Points \"%1\" refused: %2 must give 1 .. %3 seeds for a %4^3 cube")
+                                    .arg(text, getPointsMode() == "density" ? "a concentration in (0, 100] %"
+                                                                            : "the count")
+                                    .arg(volume).arg(size);
+        return false;
+    }
+
+    // Only the number here. The palette used to be rebuilt on every keystroke
+    // (setNumColors on the GUI thread: ~1 s per 10 million colours, 10 s while
+    // typing "10" % of a 1000^3 cube); START sets it for the grains the
+    // structure really has, and setVoxels() grows it to the largest id.
+    points = static_cast<int>(count);
+    qDebug() << "Calculated Points:" << points;
+
     emit initialConditionSelectionChanged();
+    return true;
 }
 
 QString Parameters::pointsDisplayValue() const
@@ -732,6 +752,13 @@ void Parameters::setIsGifRecording(bool value)
 {
     if (isGifRecording == value) return;
     isGifRecording = value;
+    // GIF export is not implemented: the toolbar toggle only sets this flag
+    // and nothing reads frames or writes a .gif file. Say so in the log.
+    if (value)
+        qWarning().noquote() << "[GIF] recording switched on, but GIF export is not implemented "
+                                "in this build: no .gif file will be written";
+    else
+        qInfo().noquote() << "[GIF] recording switched off";
     emit isGifRecordingChanged();
 }
 

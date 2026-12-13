@@ -30,6 +30,7 @@
 #include "exportcontroller.h"
 #include "tensormath_selftest.hpp"
 #include <hdf5.h>
+#include "numericlocale.h"
 #include <vector>
 
 #ifdef _WIN32
@@ -111,6 +112,8 @@ int main(int argc, char *argv[])
 
     QApplication app(clean_argc, clean_argv.data());
 
+    useCNumericFormat();   // numbers keep the C format (BUG-025, BUG-026)
+
     QApplication::setApplicationName("MatViz3D");
     QApplication::setApplicationVersion("3.0.0");
 
@@ -144,11 +147,16 @@ int main(int argc, char *argv[])
         if (!parser.isSet("autostart")) return 0;
 
         MainWindowAlgorithmHandler handler;
-        handler.runAlgorithm(Parameters::instance()->getAlgorithm());
+        if (!handler.runAlgorithm(Parameters::instance()->getAlgorithm()))
+            return 1;   // the reason is already logged
+        // The structure just made, with its own edge (null when the run failed).
+        const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+        int32_t*** const gridVoxels = grid ? grid->rows() : nullptr;
+        const int gridSize = grid ? grid->size() : 0;
         if (!Parameters::csv_output.isEmpty()) {
             QString err;
-            if (!ExportController::writeVoxelsCSV(Parameters::csv_output, Parameters::voxels,
-                                                  Parameters::instance()->getSize(), &err)) {
+            if (!ExportController::writeVoxelsCSV(Parameters::csv_output, gridVoxels,
+                                                  gridSize, &err)) {
                 qCritical().noquote() << "CSV export failed:" << err;
                 return 1;
             }
@@ -162,8 +170,8 @@ int main(int argc, char *argv[])
                                  << QString::fromStdString(Parameters::printability.verdict);
             if (parser.isSet("output")) {
                 QString err;
-                if (!ExportController::writeGeometryHDF5(Parameters::filename, Parameters::voxels,
-                                                         Parameters::instance()->getSize(), &err))
+                if (!ExportController::writeGeometryHDF5(Parameters::filename, gridVoxels,
+                                                         gridSize, &err))
                     qCritical().noquote() << "HDF5 export failed:" << err;
             }
             return 3;
@@ -205,13 +213,14 @@ int main(int argc, char *argv[])
         }
 
         if (parser.isSet("run_stress_calc")) {
-            handler.runStressCalculation();
+            if (!handler.runStressCalculation())
+                return 1;   // the reason is already logged
         } else if (parser.isSet("output")) {
             // No solve requested: still persist the structure, so a
             // generation-only dataset run leaves a file behind.
             QString err;
-            if (!ExportController::writeGeometryHDF5(Parameters::filename, Parameters::voxels,
-                                                     Parameters::instance()->getSize(), &err)) {
+            if (!ExportController::writeGeometryHDF5(Parameters::filename, gridVoxels,
+                                                     gridSize, &err)) {
                 qCritical().noquote() << "HDF5 export failed:" << err;
                 return 1;
             }

@@ -14,6 +14,7 @@ private slots:
     void testNeighborhoodOffsetsSingleStep();
     void testDeterministicFullGrowth();
     void testPeriodicBoundaryGrowth();
+    void testSameGridForOneAndFourThreads();
 };
 
 #endif // TEST_POLYCRYSTALL_GROWTH_H

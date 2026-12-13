@@ -13,10 +13,14 @@ public:
     explicit MainWindowAlgorithmHandler(QObject *parent = nullptr);
 
     bool validateParameters();
-    void runAlgorithm(const QString& algorithmName);
+    /// False when nothing was generated (invalid parameters, unknown algorithm, no memory,
+    /// or the last window was closed during an animation).
+    bool runAlgorithm(const QString& algorithmName);
     void logExecutionTime(clock_t start_time);
     void setAlgorithmFlags(Parent_Algorithm& algorithm);
-    void runStressCalculation();
+    // Headless solve of the current grid. false (reason logged) when there is
+    // nothing to solve, the solver is not available, or the solve or its file failed.
+    bool runStressCalculation();
 
 signals:
     void algorithmFinished();  // Сигнал для інформування UI
@@ -24,7 +28,7 @@ signals:
 private:
     void startGifRecording();
     void stopGifRecording();
-    void executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName);
+    bool executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName);
 };
 
 #endif // MAINWINDOWALGORITHMHANDLER_H
