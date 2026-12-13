@@ -153,9 +153,15 @@ jobs:
 
       - name: Install HDF5 via MSYS2
         run: |
-          & "C:\msys64\usr\bin\bash.exe" -lc "pacman -Sy --noconfirm && pacman -U --noconfirm --needed https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-hdf5-2.2.0-4-any.pkg.tar.zst"
+          $bash = "C:\msys64\usr\bin\bash.exe"
+          & $bash -lc "pacman -Sy --noconfirm"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $bash -lc "pacman -U --noconfirm --needed https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-hdf5-2.2.0-4-any.pkg.tar.zst"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $bash -lc "pacman -Q mingw-w64-x86_64-hdf5 && ls -la /mingw64/include/hdf5.h /mingw64/lib/libhdf5.dll.a"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           echo "HDF5_DIR=C:/msys64/mingw64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-
+          
       - name: Configure
         shell: cmd
         run: |
