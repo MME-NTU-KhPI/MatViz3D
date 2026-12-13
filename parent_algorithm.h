@@ -199,8 +199,6 @@ public:
      * @return Vector of points after deletion.
      */
     std::vector<Coordinate> Delete_Points(std::vector<Coordinate> grains, size_t i);
-
-    virtual void saveSeeds();
 };
 
 #endif // PARENT_ALGORITHM_H

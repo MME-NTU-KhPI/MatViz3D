@@ -821,7 +821,6 @@ bool Probability_Algorithm::getDone() const
 
 void Probability_Algorithm::CleanUp()
 {
-    saveSeeds();
     const QString dir = Parameters::working_directory.isEmpty() ? "." : Parameters::working_directory;
     if (numCubes > 0 && filled_voxels > 0) {
         auto stats = GrainAnalyzer::analyze3D(voxels, numCubes);

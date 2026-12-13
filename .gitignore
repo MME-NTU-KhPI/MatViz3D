@@ -74,7 +74,6 @@ MatViz3D
 *.qmake.stash
 
 # csv
-crystallization_seeds.csv
 *.csv
 
 # gif

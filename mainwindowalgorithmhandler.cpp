@@ -249,8 +249,6 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     const double elapsedSec = std::chrono::duration<double>(end - start).count();
     qInfo().noquote() << QString("[%1] Structure generation completed in %2 s").arg(algorithmName).arg(elapsedSec, 0, 'f', 4);
 
-    algorithm.saveSeeds();
-
     updateScene();
     algorithm.CleanUp();
     return true;

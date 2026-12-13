@@ -1,7 +1,6 @@
 #include <ctime>
 #include <cmath>
 #include <assert.h>
-#include <fstream>
 #include "parameters.h"
 #include "parent_algorithm.h"
 #include "lowdiscrepancy.hpp"
@@ -315,13 +314,6 @@ void Parent_Algorithm::Initialization(bool isWaveGeneration)
     }
 
     remainingPoints = numColors - currentPoints;
-    std::ofstream file("crystallization_seeds.csv");
-
-    if (!file.is_open())
-    {
-        qCritical() << "Unable to open file: crystallization_seeds.csv";
-    }
-    file << "x,y,z,color\n";
     Random_Generate_Points(currentPoints);
     if (flags.isThinLayer)
     {
@@ -370,17 +362,6 @@ std::vector<Parent_Algorithm::Coordinate> Parent_Algorithm::Delete_Points(std::v
     grains.erase(grains.begin() + i);
     i--;
     return grains;
-}
-
-void Parent_Algorithm::saveSeeds()
-{
-    std::ofstream file("crystallization_seeds.csv");
-    if (!file.is_open()) { qCritical() << "Unable to open crystallization_seeds.csv"; return; }
-    file << "x,y,z,color\n";
-    for (const Coordinate& a : seedPoints)
-        file << a.x << "," << a.y << "," << a.z << ","
-             << voxels[a.x][a.y][a.z] << "\n";
-    file.close();
 }
 
 void Parent_Algorithm::Generate_To_End()
