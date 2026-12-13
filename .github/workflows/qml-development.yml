@@ -152,9 +152,8 @@ jobs:
           echo "C:\ProgramData\chocolatey\lib\mingw\tools\install\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Install HDF5 via MSYS2
-        shell: pwsh
         run: |
-          & "C:\msys64\usr\bin\bash.exe" -lc "pacman -Sy --noconfirm --needed mingw-w64-x86_64-hdf5"
+          & "C:\msys64\usr\bin\bash.exe" -lc "pacman -Sy --noconfirm && pacman -U --noconfirm --needed https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-hdf5-2.2.0-4-any.pkg.tar.zst"
           echo "HDF5_DIR=C:/msys64/mingw64" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Configure
