@@ -354,6 +354,8 @@ void DBManager::insertInitialData(QSqlDatabase& db)
          "Representative isotropic constants for FDM-printed nylon PA12, dry (E = 1.5 GPa, nu = 0.40; moisture softens it to about 1.0 GPa; typical datasheet range; not a certified design allowable)."},
         {"TPU-95A", "iso",  0.2284, 0.2108, 0.2108, 0,0,0,  0.2284, 0.2108, 0,0,0,  0.2284, 0,0,0,  0.0088, 0,0,  0.0088, 0,  0.0088,
          "Representative isotropic constants for FDM-printed TPU of hardness 95A (E = 26 MPa, nu = 0.48; a rubber-like filament, the linear constants hold for small strains only; not a certified design allowable)."},
+        {"Meso21", "iso", 0.028269, 0.012115, 0.012115, 0,0,0, 0.028269, 0.012115, 0,0,0,
+         0.028269, 0,0,0, 0.0080769, 0,0, 0.0080769, 0, 0.0080769, "Model isotropic skeleton ..."},
 
         // Type "ti": transversely isotropic about axis 3, which is the axis
         // Composite aligns a fiber to -- so c33 is the stiff along-fiber
