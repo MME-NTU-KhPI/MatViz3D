@@ -182,7 +182,7 @@ Popup {
 
     contentItem: Column {
         id: panel
-        spacing: popup.compact ? 6 : 10
+        spacing: popup.compact ? 2 : 10
         Item {
             width: popup.availableWidth
             height: heading.implicitHeight
@@ -201,6 +201,7 @@ Popup {
             }
         }
         Presets {
+            id: mode
             title: qsTr("Mode")
             option: "mode"
             values: ["generation", "animation", "turntable"]
@@ -208,6 +209,26 @@ Popup {
             tips: [qsTr("Record the initial grid and completed generation steps."),
                    qsTr("Record the algorithm’s demonstration, including simulated reveals."),
                    qsTr("Rotate the camera around the finished structure.")]
+
+            // Overlap the captions so the tallest translation reserves the space.
+            Item {
+                width: parent.width
+                height: childrenRect.height
+                Repeater {
+                    model: [qsTr("Records the actual generation process using completed algorithm states."),
+                            qsTr("Records the algorithm’s built-in visualization, which may differ from the actual generation process."),
+                            qsTr("Rotates the camera 360° around the final structure.")]
+                    delegate: Caption {
+                        required property int index
+                        required property string modelData
+                        width: mode.width
+                        visible: mode.value === mode.values[index]
+                        text: modelData
+                        color: Theme.textMuted
+                        wrapMode: Text.WordWrap
+                    }
+                }
+            }
         }
         Presets {
             title: qsTr("Resolution")
