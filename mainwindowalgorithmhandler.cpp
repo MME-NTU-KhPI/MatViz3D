@@ -2,6 +2,7 @@
 #include "ansyswrapper.h"
 #include "algorithmfactory.h"
 #include "grainclean.hpp"
+#include "growthrecorder.h"
 #include "openglwidgetqml.h"
 #include "parameters.h"
 #include "texturelibrary.h"
@@ -223,27 +224,30 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
         onLastClosed = QObject::connect(gui, &QGuiApplication::lastWindowClosed,
                                         [&windowClosed] { windowClosed = true; });
 
+    std::unique_ptr<GrowthRecorder> recording;
     if (params.getIsGifRecording()) {
-        qWarning().noquote() << QString("[GIF] %1: recording is on, but GIF export is not implemented "
-                                        "in this build; no frames are captured and no .gif file is written%2")
-                                    .arg(algorithmName,
-                                         params.getIsAnimation() ? QString()
-                                                                 : QString(" (animation is also off, so there "
-                                                                           "would be only one frame)"));
+        try {
+            recording = std::make_unique<GrowthRecorder>(*algorithm.grid(), algorithmName);
+        } catch (const std::bad_alloc&) {
+            qWarning() << "[GIF] Not enough memory to start recording; continuing generation";
+        }
     }
 
-    if( params.getIsAnimation() )
+    const bool animate = params.getIsAnimation();
+    if (animate || (recording && !recording->prefersTurntable()))
     {
-        updateScene();
-        while(!algorithm.getDone() && !windowClosed)
+        if (animate) updateScene();
+        while (!algorithm.getDone() && !windowClosed)
         {
             algorithm.Next_Iteration();
-            updateScene();
+            if (recording) recording->capture(*algorithm.grid(), algorithm.getDone());
+            if (animate) updateScene();
         }
     }
     else
     {
         algorithm.Generate_To_End();
+        if (recording) recording->capture(*algorithm.grid(), true);
     }
     QObject::disconnect(onLastClosed);
 
@@ -259,6 +263,11 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     cleanGrains(algorithm, algorithmName);
 
+    if (recording) {
+        qInfo() << "[GIF] Journal bytes:" << recording->journalBytes()
+                << "turntable:" << recording->isTurntable();
+        qWarning() << "[GIF] GIF export is not implemented in this build";
+    }
     updateScene();
     algorithm.CleanUp();
     return true;
