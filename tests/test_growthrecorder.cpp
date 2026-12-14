@@ -14,13 +14,17 @@
 void TestGrowthRecorder::algorithms_data()
 {
     QTest::addColumn<QString>("name");
+    QTest::addColumn<bool>("demo");
     for (const char* name : {"Voronoi", "Polycrystall", "Probability", "DLCA", "Composite", "Lattice"})
-        QTest::newRow(name) << QString::fromLatin1(name);
+        QTest::newRow(name) << QString::fromLatin1(name) << false;
+    for (const char* name : {"Voronoi", "Composite", "Lattice"})
+        QTest::newRow(qPrintable(QString(name) + "-demo")) << QString::fromLatin1(name) << true;
 }
 
 void TestGrowthRecorder::algorithms()
 {
     QFETCH(QString, name);
+    QFETCH(bool, demo);
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     std::shared_ptr<VoxelGrid> reference;
@@ -43,22 +47,41 @@ void TestGrowthRecorder::algorithms()
             algo->Generate_To_End();
             reference = grid;
         } else {
-            GrowthRecorder log(*grid, name);
-            auto first = log.replay(0);
-            QVERIFY(first);
-            while (!algo->getDone()) {
-                algo->Next_Iteration();
-                log.capture(*grid, algo->getDone());
+            GrowthRecorder log(*grid);
+            std::vector<std::vector<int32_t>> states;
+            auto snapshot = [&] { states.emplace_back(grid->data(), grid->data() + grid->voxelCount()); };
+            snapshot();
+            if (!demo && (name == "Composite" || name == "Lattice" || name == "Voronoi")) {
+                algo->Generate_To_End();
+                snapshot();
+                log.capture(*grid, true);
+            } else {
+                while (!algo->getDone()) {
+                    algo->Next_Iteration();
+                    snapshot();
+                    log.capture(*grid, algo->getDone());
+                }
             }
-            const auto frames = log.selectFrames(60);
-            QCOMPARE(frames.size(), size_t(60));
-            auto key = log.replay(frames.front());
-            auto last = log.replay(frames.back());
-            QVERIFY(key && last);
-            QCOMPARE(std::memcmp(first->data(), key->data(), bytes), 0);
-            QCOMPARE(std::memcmp(last->data(), grid->data(), bytes), 0);
+            QCOMPARE(log.stateCount(), states.size());
+            for (int limit : {0, 2, 5, 60}) {
+                const auto frames = log.selectFrames(limit);
+                QCOMPARE(frames.size(), limit ? std::min(states.size(), size_t(limit)) : states.size());
+                QCOMPARE(frames.front(), size_t(0));
+                QCOMPARE(frames.back(), states.size()-1);
+                auto sequential = log.replay(0);
+                QVERIFY(sequential);
+                for (size_t i = 0; i < frames.size(); ++i) {
+                    if (i) {
+                        QVERIFY(frames[i] > frames[i-1]);
+                        QVERIFY(log.advance(*sequential, frames[i-1], frames[i]));
+                    }
+                    QCOMPARE(std::memcmp(sequential->data(), states[frames[i]].data(), bytes), 0);
+                    const auto frame = log.replay(frames[i]);
+                    QVERIFY(frame);
+                    QCOMPARE(std::memcmp(frame->data(), states[frames[i]].data(), bytes), 0);
+                }
+            }
             QCOMPARE(std::memcmp(reference->data(), grid->data(), bytes), 0);
-            QCOMPARE(log.isTurntable(), name == "Composite" || name == "Lattice");
         }
         HDF5Wrapper file((record ? on : off).toStdString());
         file.write("/1", "voxels", grid->rows(), grid->size());
@@ -74,106 +97,30 @@ void TestGrowthRecorder::frameSelection()
     auto grid = VoxelGrid::create(40);
     grid->at(0, 0, 0) = 7;
     GrowthRecorder log(*grid);
-    // 1, 2, 8, 10 cumulative changes. A voxel may be relabelled or cleared.
-    // The third step contains two intermediate presentation frames.
-    for (int i = 1; i <= 4; ++i) {
-        grid->at(0, 0, 0) = i == 4 ? 0 : i;
-        if (i == 3) std::fill_n(grid->data() + 50000, 5, 9);
-        if (i == 4) grid->data()[50000] = 0;
-        log.capture(*grid, i == 4);
-        QCOMPARE(log.isTurntable(), i <= 2);
-    }
-    QCOMPARE(log.selectFrames(5), std::vector<size_t>({0, 3, 5, 8, 10}));
-    QCOMPARE(log.replay(8)->data()[50000], 9);
-    QCOMPARE(log.replay(10)->data()[50000], 0);
-    QCOMPARE(log.replay(0)->data()[0], 7);
-    QVERIFY(!log.replay(11));
-    QVERIFY(log.selectFrames(0).empty());
-    QCOMPARE(log.selectFrames(1).front(), size_t(10));
-
-    GrowthRecorder unchanged(*grid);
-    unchanged.capture(*grid, true);
-    QCOMPARE(unchanged.selectFrames(3), std::vector<size_t>({0, 0, 0}));
-    QVERIFY(unchanged.isTurntable());
-}
-
-void TestGrowthRecorder::connectedFronts()
-{
-    auto grid = VoxelGrid::create(12);
-    // Two disjoint planes advance towards smaller x (opposite scan order).
-    for (int y = 0; y < 8; ++y) {
-        grid->at(9, y, 0) = 1;
-        grid->at(9, y, 9) = 2;
-    }
-    GrowthRecorder log(*grid);
-    for (int x = 6; x <= 8; ++x)
-        for (int y = 0; y < 8; ++y) {
-            grid->at(x, y, 0) = 1;
-            grid->at(x, y, 9) = 2;
-        }
+    QCOMPARE(log.selectFrames(60), std::vector<size_t>({0}));
+    // A large change, a hold, a relabel and a deletion each take one step.
+    std::fill_n(grid->data() + 50000, 10000, 9);
+    log.capture(*grid, false);
+    log.capture(*grid, false);
+    grid->data()[0] = 4;
+    log.capture(*grid, false);
+    grid->data()[0] = 0;
     log.capture(*grid, true);
-
-    // Every prefix must extend the previous one. Within a layer each
-    // connected strip receives half the growth, to within one voxel.
-    auto previous = log.replay(0);
-    for (size_t k = 1; k <= 48; ++k) {
-        auto frame = log.replay(k);
-        QVERIFY(frame);
-        int a = 0, b = 0;
-        for (int x = 6; x <= 8; ++x) {
-            for (int z : {0, 9}) {
-                int runs = 0;
-                for (int y = 0; y < 8; ++y) {
-                    const int id = frame->at(x, y, z);
-                    QVERIFY(id >= previous->at(x, y, z));
-                    if (!id) continue;
-                    QCOMPARE(id, z == 0 ? 1 : 2);
-                    QCOMPARE(frame->at(x+1, y, z), id);
-                    if (y == 0 || !frame->at(x, y-1, z)) ++runs;
-                    if (z == 0) ++a;
-                    else ++b;
-                }
-                QVERIFY(runs <= 1);
-            }
-        }
-        QCOMPARE(size_t(a + b), k);
-        QVERIFY(std::abs(a - b) <= 1);
-        previous = frame;
-    }
+    QCOMPARE(log.selectFrames(0), std::vector<size_t>({0, 1, 2, 3, 4}));
+    QCOMPARE(log.selectFrames(10000), log.selectFrames(0));
+    QCOMPARE(log.selectFrames(2), std::vector<size_t>({0, 4}));
+    QCOMPARE(log.selectFrames(3), std::vector<size_t>({0, 2, 4}));
+    QCOMPARE(log.selectFrames(4), std::vector<size_t>({0, 1, 3, 4}));
+    QVERIFY(log.selectFrames(1).empty());
+    QCOMPARE(log.replay(0)->data()[50000], 0);
+    QCOMPARE(log.replay(1)->data()[59999], 9);
+    QCOMPARE(log.replay(2)->data()[0], 7);
+    QCOMPARE(log.replay(3)->data()[0], 4);
+    QCOMPARE(log.replay(4)->data()[0], 0);
+    QVERIFY(!log.replay(5));
 }
 
-void TestGrowthRecorder::periodicAndDetachedFronts()
-{
-    auto grid = VoxelGrid::create(8);
-    grid->at(0, 3, 3) = 7;
-    GrowthRecorder log(*grid);
-    for (int x = 4; x < 8; ++x) grid->at(x, 3, 3) = 7;
-    grid->at(1, 1, 1) = grid->at(1, 1, 2) = 9;
-    log.capture(*grid, true);
-    for (int k = 1; k <= 4; ++k) {
-        auto frame = log.replay(k, true);
-        QVERIFY(frame);
-        for (int x = 4; x < 8; ++x) QCOMPARE(frame->at(x, 3, 3), x >= 8-k ? 7 : 0);
-        QCOMPARE(frame->at(1, 1, 1), 0);
-    }
-    const auto detached = log.replay(5, true);
-    QCOMPARE(detached->at(1, 1, 1) + detached->at(1, 1, 2), 9);
-    QCOMPARE(log.replay(6, true)->at(1, 1, 2), 9);
-
-    // Replacing a band must advance from its new owner's side, not
-    // from the lower index or from an unrelated adjacent grain.
-    for (int x = 1; x < 4; ++x) grid->at(x, 3, 3) = 4;
-    grid->at(0, 3, 3) = 3;
-    GrowthRecorder replacement(*grid);
-    for (int x = 1; x < 4; ++x) grid->at(x, 3, 3) = 7;
-    replacement.capture(*grid, true);
-    auto midway = replacement.replay(2);
-    QCOMPARE(midway->at(1, 3, 3), 4);
-    QCOMPARE(midway->at(2, 3, 3), 7);
-    QCOMPARE(midway->at(3, 3, 3), 7);
-}
-
-void TestGrowthRecorder::uniformPolycrystall()
+void TestGrowthRecorder::polycrystallStates()
 {
     Parameters::resetDefaults();
     auto& params = *Parameters::instance();
@@ -186,36 +133,25 @@ void TestGrowthRecorder::uniformPolycrystall()
     algo->Initialization(false);
     const auto grid = algo->grid();
     GrowthRecorder log(*grid);
+    size_t iteration = 0;
     while (!algo->getDone()) {
         algo->Next_Iteration();
         log.capture(*grid, algo->getDone());
+        const auto frame = log.replay(++iteration);
+        QVERIFY(frame);
+        QCOMPARE(std::memcmp(frame->data(), grid->data(), VoxelGrid::voxelBytes(64)), 0);
     }
     const auto frames = log.selectFrames(60);
-    QCOMPARE(frames.size(), size_t(60));
-    auto previous = log.replay(frames.front());
-    QVERIFY(previous);
-    for (size_t k = 1; k < frames.size(); ++k) {
-        auto current = log.replay(frames[k]);
-        QVERIFY(current);
-        size_t changed = 0;
-        for (size_t i = 0; i < grid->voxelCount(); ++i) {
-            if (previous->data()[i] == current->data()[i]) continue;
-            QCOMPARE(previous->data()[i], 0);
-            QCOMPARE(current->data()[i], grid->data()[i]);
-            ++changed;
-        }
-        // 64^3 minus 30 nuclei over 59 transitions. No held frame or jump.
-        QVERIFY(changed == 4442 || changed == 4443);
-        previous = current;
-    }
-    QCOMPARE(std::memcmp(previous->data(), grid->data(), VoxelGrid::voxelBytes(64)), 0);
+    QCOMPARE(frames.size(), size_t(32));
+    QCOMPARE(frames, log.selectFrames(0));
+    for (size_t i = 0; i < frames.size(); ++i) QCOMPARE(frames[i], i);
     algo->CleanUp();
 }
 
 void TestGrowthRecorder::memoryLimit()
 {
     auto grid = VoxelGrid::create(8);
-    GrowthRecorder log(*grid, {}, 128);
+    GrowthRecorder log(*grid, 128);
     grid->data()[0] = 1;
     log.capture(*grid, false);
     std::fill_n(grid->data(), 100, 2);
@@ -229,12 +165,81 @@ void TestGrowthRecorder::memoryLimit()
     log.capture(*grid, true); // off the sampling interval and too large for the journal
     QVERIFY(log.journalBytes() <= 128);
     QCOMPARE(log.replay(1)->data()[0], 1);
-    auto middle = log.replay(51);
-    QVERIFY(middle);
-    QCOMPARE(std::count(middle->data(), middle->data() + grid->voxelCount(), 2), 50);
-    auto last = log.replay(log.selectFrames(60).back());
+    QCOMPARE(log.selectFrames(0), std::vector<size_t>({0, 1, 5}));
+    for (size_t i : {2, 3, 4}) QVERIFY(!log.replay(i));
+    auto sequential = log.replay(1);
+    QVERIFY(sequential);
+    QVERIFY(!log.advance(*sequential, 1, 3));
+    QVERIFY(log.advance(*sequential, 1, 5));
+    QCOMPARE(std::memcmp(grid->data(), sequential->data(), VoxelGrid::voxelBytes(8)), 0);
+    auto last = log.replay(5);
     QVERIFY(last);
     QCOMPARE(std::memcmp(grid->data(), last->data(), VoxelGrid::voxelBytes(8)), 0);
+
+    // Skip a burst, then resume at stride 4. Halfway through the timeline
+    // is iteration 6, closer to 8 than to the middle retained entry (1).
+    std::fill_n(grid->data(), grid->voxelCount(), 0);
+    GrowthRecorder sparse(*grid, 256);
+    for (int i = 1; i <= 12; ++i) {
+        std::fill_n(grid->data(), 100, i >= 2 && i <= 4 ? 1 : 0);
+        grid->data()[0] = i;
+        sparse.capture(*grid, i == 12);
+    }
+    QCOMPARE(sparse.selectFrames(0), std::vector<size_t>({0, 1, 8, 12}));
+    QCOMPARE(sparse.selectFrames(3), std::vector<size_t>({0, 8, 12}));
+    QCOMPARE(sparse.replay(8)->data()[0], 8);
+    QVERIFY(sparse.journalBytes() <= 256);
+
+    GrowthRecorder empty(*grid, 0);
+    empty.capture(*grid, false);
+    empty.capture(*grid, true);
+    QCOMPARE(empty.selectFrames(0), std::vector<size_t>({0, 2}));
+    QVERIFY(empty.replay(2));
+    QCOMPARE(empty.journalBytes(), size_t(0));
+}
+
+void TestGrowthRecorder::gifHolds()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("holds.gif");
+    gif::Settings options;
+    options.frames = 6;
+    options.size = 16;
+    auto render = [&](int k) {
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(k < 2 || k == 5 ? Qt::red : Qt::blue);
+        if (options.rotate) image.setPixel(k, 0, qRgb(0, 255, 0));
+        return image;
+    };
+    QString error;
+    for (bool rotate : {false, true}) {
+        options.rotate = rotate;
+        QVERIFY2(gif::write(path, options, render, [](int) { return true; }, error), qPrintable(error));
+        QImageReader reader(path);
+        QCOMPARE(reader.imageCount(), rotate ? 6 : 3);
+        int elapsed = 0;
+        for (int k = 0; k < reader.imageCount(); ++k) {
+            QVERIFY(!reader.read().isNull());
+            elapsed += reader.nextImageDelay();
+            if (!rotate) QCOMPARE(reader.nextImageDelay(), QList<int>({130, 200, 70})[k]);
+        }
+        QCOMPARE(elapsed, 400);
+    }
+    options.fps = 1;
+    auto still = [&](int) { return render(0); };
+    for (int count : {1, 656}) {
+        options.frames = count;
+        QVERIFY2(gif::write(path, options, still, [](int) { return true; }, error), qPrintable(error));
+        QImageReader reader(path);
+        QCOMPARE(reader.imageCount(), count == 1 ? 1 : 2);
+        int elapsed = 0;
+        while (reader.canRead()) {
+            QVERIFY(!reader.read().isNull());
+            elapsed += reader.nextImageDelay();
+        }
+        QCOMPARE(elapsed, count * 1000);
+    }
 }
 
 void TestGrowthRecorder::gifRoundTrip()

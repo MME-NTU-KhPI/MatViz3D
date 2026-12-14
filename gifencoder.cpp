@@ -231,7 +231,7 @@ bool gif::write(const QString& path, const Settings& s,
                 const std::function<bool(int)>& progress, QString& error)
 {
     error.clear();
-    if (s.frames < 2 || s.fps < 1 || s.fps > 100 || s.size < 1 || s.size > 4096) {
+    if (s.frames < 1 || s.fps < 1 || s.fps > 100 || s.size < 1 || s.size > 4096) {
         error = QStringLiteral("Invalid GIF dimensions, frame count or frame rate");
         return false;
     }
@@ -246,26 +246,38 @@ bool gif::write(const QString& path, const Settings& s,
     if (file.write(header) != header.size()) return failed();
 
     auto time = [&](qint64 k) { return (k * 100 + s.fps / 2) / s.fps; };
-    for (int k = 0; k < s.frames; ++k) {
-        if (!progress(k)) return false;
-        const QImage frame = render(k);
-        if (frame.size() != QSize(s.size, s.size)) {
-            error = QStringLiteral("Could not render GIF frame %1. Check the OpenGL context and available memory.").arg(k + 1);
-            return false;
+    QImage previous;
+    int start = 0;
+    for (int k = 0; k <= s.frames; ++k) {
+        QImage frame;
+        if (k < s.frames) {
+            if (!progress(k)) return false;
+            frame = render(k);
+            if (frame.size() != QSize(s.size, s.size)) {
+                error = QStringLiteral("Could not render GIF frame %1. Check the OpenGL context and available memory.").arg(k + 1);
+                return false;
+            }
+            // Compare rendered pixels so a moving camera still gets its views.
+            // Split long holds before the GIF delay overflows 16 bits.
+            if (k == 0) {
+                previous = frame;
+                continue;
+            }
+            if (time(k+1) - time(start) <= 65535 && frame == previous) continue;
         }
         // Keep only one frame in flight. Its implicitly shared pixels are
         // owned by the task, which never accesses the view or the grid.
         QEventLoop loop;
         QFutureWatcher<QByteArray> watcher;
         QObject::connect(&watcher, &QFutureWatcherBase::finished, &loop, &QEventLoop::quit);
-        watcher.setFuture(QtConcurrent::run(encode, frame, int(time(k+1) - time(k))));
+        watcher.setFuture(QtConcurrent::run(encode, previous, int(time(k) - time(start))));
         loop.exec();
         if (!watcher.isFinished()) return false;
         QByteArray bytes;
         try {
             bytes = watcher.result();
         } catch (const QException&) {
-            error = QStringLiteral("GIF encoding failed at frame %1").arg(k + 1);
+            error = QStringLiteral("GIF encoding failed at frame %1").arg(start + 1);
             return false;
         }
         if (bytes.isEmpty()) {
@@ -273,6 +285,8 @@ bool gif::write(const QString& path, const Settings& s,
             return false;
         }
         if (file.write(bytes) != bytes.size()) return failed();
+        previous = frame;
+        start = k;
     }
     if (!progress(s.frames)) return false;
     if (!file.putChar(';') || !file.commit()) return failed();

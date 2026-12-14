@@ -5,12 +5,15 @@
 #include <functional>
 
 namespace gif {
+enum class Mode { Generation, Animation, Turntable };
+
 struct Settings {
     int frames = 60;
     int fps = 15;
     int size = 720;
     bool rotate = false;
     bool loop = true;
+    Mode mode = Mode::Generation;
 };
 
 // Rendering and progress stay on the caller's thread. Returning false from

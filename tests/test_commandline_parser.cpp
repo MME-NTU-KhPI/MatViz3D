@@ -711,6 +711,7 @@ void TestCommandlineParser::testGifOptions()
     QVERIFY2(Commandline_Parser::processOptions(parser, &error, &options), qPrintable(error));
     QVERIFY(Parameters::instance()->getIsGifRecording());
     QVERIFY(!Parameters::instance()->getIsAnimation());
+    QCOMPARE(options.mode, gif::Mode::Generation);
     QCOMPARE(options.frames, 60);
     QCOMPARE(options.fps, 15);
     QCOMPARE(options.size, 720);
@@ -727,6 +728,20 @@ void TestCommandlineParser::testGifOptions()
     QCOMPARE(options.size, 256);
     QVERIFY(options.rotate);
     QVERIFY(!options.loop);
+
+    for (const auto& mode : {"generation", "animation", "turntable"}) {
+        Parameters::resetDefaults();
+        QVERIFY(parser.parse(args + QStringList{"--gif_mode", mode, "--gif_frames", "0"}));
+        QVERIFY2(Commandline_Parser::processOptions(parser, &error, &options), qPrintable(error));
+        QCOMPARE(options.frames, 0);
+        QCOMPARE(options.mode, QString(mode) == "animation" ? gif::Mode::Animation :
+                               QString(mode) == "turntable" ? gif::Mode::Turntable : gif::Mode::Generation);
+        QCOMPARE(Parameters::instance()->getIsAnimation(), options.mode == gif::Mode::Animation);
+    }
+    Parameters::resetDefaults();
+    QVERIFY(parser.parse(args + QStringList{"--animate"}));
+    QVERIFY2(Commandline_Parser::processOptions(parser, &error, &options), qPrintable(error));
+    QCOMPARE(options.mode, gif::Mode::Animation);
 }
 
 void TestCommandlineParser::testInvalidGifOptions()
@@ -737,6 +752,10 @@ void TestCommandlineParser::testInvalidGifOptions()
         {"--gif", "bad.png"},
         {"--gif_frames", "10"},
         {"--gif_rotate"},
+        {"--gif", "a.gif", "--gif_mode", "auto"},
+        {"--gif", "a.gif", "--gif_mode", "generation", "--animate"},
+        {"--gif", "a.gif", "--gif_mode", "turntable", "--animate"},
+        {"--gif", "a.gif", "--gif_frames", "-1"},
         {"--gif", "a.gif", "--gif_frames", "1"},
         {"--gif", "a.gif", "--gif_frames", "10001"},
         {"--gif", "a.gif", "--gif_fps", "0"},
