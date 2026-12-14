@@ -12,6 +12,8 @@ private slots:
     void algorithms();
     void frameSelection();
     void memoryLimit();
+    void gifRoundTrip();
+    void gifCancellation();
 };
 
 #endif

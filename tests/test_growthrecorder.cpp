@@ -1,6 +1,9 @@
 #include "test_growthrecorder.h"
 #include "algorithmfactory.h"
 #include "growthrecorder.h"
+#include "gifencoder.h"
+#include <QImageReader>
+#include <QRandomGenerator>
 #include "hdf5wrapper.h"
 #include <QProcess>
 #include <QStandardPaths>
@@ -114,4 +117,72 @@ void TestGrowthRecorder::memoryLimit()
     auto last = log.replay(log.selectFrames(60).back());
     QVERIFY(last);
     QCOMPARE(std::memcmp(grid->data(), last->data(), VoxelGrid::voxelBytes(8)), 0);
+}
+
+void TestGrowthRecorder::gifRoundTrip()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("growth.gif");
+    gif::Settings options;
+    options.frames = 6;
+    options.size = 160;
+    auto render = [&](int k) {
+        QImage image(options.size, options.size, QImage::Format_RGB32);
+        QRandomGenerator rng(42 + k);
+        // High entropy to exercise every LZW code width and dictionary clears.
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x) {
+                const int v = rng.bounded(256);
+                image.setPixel(x, y, qRgb((v & 7)*32, ((v >> 3) & 7)*32, (v >> 6)*64));
+            }
+        return image;
+    };
+    QString error;
+    QByteArray first;
+    for (int i = 0; i < 2; ++i) {
+        QVERIFY2(gif::write(path, options, render, [](int) { return true; }, error), qPrintable(error));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data = file.readAll();
+        QVERIFY(data.startsWith("GIF89a"));
+        if (!i) first = data;
+        else QCOMPARE(data, first);
+    }
+    QImageReader reader(path);
+    QCOMPARE(reader.size(), QSize(options.size, options.size));
+    QCOMPARE(reader.imageCount(), options.frames);
+    QCOMPARE(reader.loopCount(), -1);
+    int ms = 0;
+    for (int k = 0; k < options.frames; ++k) {
+        QCOMPARE(reader.read().convertToFormat(QImage::Format_RGB32), render(k));
+        ms += reader.nextImageDelay();
+    }
+    QCOMPARE(ms, 400);
+}
+
+void TestGrowthRecorder::gifCancellation()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("growth.gif");
+    gif::Settings options;
+    options.size = 32;
+    options.frames = 4;
+    auto render = [](int) {
+        QImage image(32, 32, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        return image;
+    };
+    QString error;
+    QVERIFY(!gif::write(path, options, render, [](int k) { return k < 2; }, error));
+    QVERIFY(error.isEmpty());
+    QVERIFY(!QFile::exists(path));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("original");
+    file.close();
+    QVERIFY(!gif::write(path, options, render, [](int k) { return k < 4; }, error));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("original"));
 }

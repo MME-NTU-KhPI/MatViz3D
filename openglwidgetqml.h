@@ -42,6 +42,7 @@ public:
     virtual ~OpenGLWidgetQML();
 
     static OpenGLWidgetQML* getInstance();
+    static std::unique_ptr<OpenGLWidgetQML> recordingView(QSize size);
     /**
      * Show a voxel cube. The view keeps the grid alive while it shows it, so the
      * program may replace Parameters::grid() without freeing what is drawn.

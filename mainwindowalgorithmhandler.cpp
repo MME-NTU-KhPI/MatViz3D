@@ -3,6 +3,7 @@
 #include "algorithmfactory.h"
 #include "grainclean.hpp"
 #include "growthrecorder.h"
+#include "gifencoder.h"
 #include "openglwidgetqml.h"
 #include "parameters.h"
 #include "texturelibrary.h"
@@ -14,12 +15,119 @@
 #include <algorithm>
 #include <chrono>
 #include <QApplication>
+#include <QCheckBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QLabel>
+#include <QProgressDialog>
+#include <QSpinBox>
 #include <QMessageBox>
 #include <QDebug>
 #include <QFile>
 #include <QElapsedTimer>
 #include <omp.h>
 #include <cmath>
+
+namespace {
+bool renderGif(const GrowthRecorder& recording, const QString& path, const gif::Settings& options,
+               const std::function<bool(int)>& progress, QString& error)
+{
+    const QSize size(options.size, options.size);
+    auto view = OpenGLWidgetQML::recordingView(size);
+    const auto frames = recording.selectFrames(options.frames);
+    const bool turntable = recording.isTurntable();
+    // Only the camera changes in a turntable. Hold repeated growth frames
+    // without rebuilding the mesh, and never crop to the growing front.
+    size_t previous = 0;
+    QImage image;
+    auto render = [&](int k) -> QImage {
+        const size_t step = turntable ? frames.back() : frames[k];
+        const bool changed = k == 0 || step != previous;
+        if (changed) {
+            auto grid = recording.replay(step);
+            if (!grid) return {};
+            view->setVoxels(std::move(grid));
+            previous = step;
+        }
+        if (turntable || options.rotate)
+            view->setYRotation(-45 * 16 + qRound(360.0 * 16 * k / options.frames));
+        if (changed || turntable || options.rotate)
+            image = view->renderHeadless(size, RenderOpenGL::CaptureBackground::Theme);
+        return image;
+    };
+    return gif::write(path, options, render, progress, error);
+}
+
+void saveRecording(const GrowthRecorder& recording, int grains)
+{
+    gif::Settings options;
+    QFileDialog dialog(nullptr, QObject::tr("Save growth recording"));
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setNameFilter(QObject::tr("Animated GIF (*.gif)"));
+    dialog.setDefaultSuffix("gif");
+    dialog.selectFile("growth.gif");
+
+    auto* form = new QFormLayout;
+    auto addNumber = [&](const QString& name, int min, int max, int value) {
+        auto* field = new QSpinBox(&dialog);
+        field->setRange(min, max);
+        field->setValue(value);
+        form->addRow(name, field);
+        return field;
+    };
+    auto* frames = addNumber(QObject::tr("Frames"), 2, 10000, options.frames);
+    auto* fps = addNumber(QObject::tr("Frames per second"), 1, 100, options.fps);
+    auto* size = addNumber(QObject::tr("Square size (px)"), 16, 4096, options.size);
+    auto* rotate = new QCheckBox(recording.isTurntable() ? QObject::tr("Turntable (360°)")
+                                                         : QObject::tr("Rotate during growth (360°)"), &dialog);
+    rotate->setChecked(recording.isTurntable() || options.rotate);
+    rotate->setEnabled(!recording.isTurntable());
+    form->addRow(rotate);
+    auto* loop = new QCheckBox(QObject::tr("Loop continuously"), &dialog);
+    loop->setChecked(options.loop);
+    form->addRow(loop);
+    if (grains > 256)
+        form->addRow(new QLabel(QObject::tr("More than 256 grains. MP4 is recommended to preserve distinct colours."), &dialog));
+    auto* layout = qobject_cast<QGridLayout*>(dialog.layout());
+    if (layout)
+        layout->addLayout(form, layout->rowCount(), 0, 1, layout->columnCount());
+    else
+        dialog.layout()->addItem(form);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    options.frames = frames->value();
+    options.fps = fps->value();
+    options.size = size->value();
+    options.rotate = rotate->isChecked();
+    options.loop = loop->isChecked();
+    const QString path = dialog.selectedFiles().first();
+    QProgressDialog progress(QObject::tr("Rendering GIF…"), QObject::tr("Cancel"), 0, options.frames);
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoReset(false);
+    auto advance = [&](int k) {
+        if (progress.wasCanceled()) return false;
+        progress.setValue(k);
+        return !progress.wasCanceled();
+    };
+    QString error;
+    bool saved = false;
+    try {
+        saved = renderGif(recording, path, options, advance, error);
+    } catch (const std::bad_alloc&) {
+        error = QObject::tr("Not enough memory to render the recording.");
+    }
+    progress.close();
+    if (saved)
+        qInfo().noquote() << "[GIF] Saved" << path;
+    else if (!error.isEmpty())
+        QMessageBox::warning(nullptr, QObject::tr("GIF export failed"), error);
+    else
+        qInfo() << "[GIF] Export cancelled";
+}
+} // namespace
 
 MainWindowAlgorithmHandler::MainWindowAlgorithmHandler(QObject *parent) : QObject(parent) {}
 
@@ -226,6 +334,7 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     std::unique_ptr<GrowthRecorder> recording;
     if (params.getIsGifRecording()) {
+        params.setIsGifRecording(false);
         try {
             recording = std::make_unique<GrowthRecorder>(*algorithm.grid(), algorithmName);
         } catch (const std::bad_alloc&) {
@@ -266,10 +375,11 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     if (recording) {
         qInfo() << "[GIF] Journal bytes:" << recording->journalBytes()
                 << "turntable:" << recording->isTurntable();
-        qWarning() << "[GIF] GIF export is not implemented in this build";
     }
     updateScene();
     algorithm.CleanUp();
+    if (recording && ogl)
+        saveRecording(*recording, totalColors);
     return true;
 }
 

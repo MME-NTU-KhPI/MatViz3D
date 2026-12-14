@@ -1079,7 +1079,7 @@ Window {
                         Layout.preferredWidth: 26
                         Layout.preferredHeight: 26
 
-                        property bool isActive: false
+                        readonly property bool isActive: Parameters.isGifRecording
 
                         source: isActive ? "qrc:/img/toolBar/gifIcon_on.svg" : "qrc:/img/toolBar/gifIcon_off.svg"
                         fillMode: Image.PreserveAspectFit
@@ -1088,11 +1088,8 @@ Window {
                             cursorShape: Qt.PointingHandCursor
                             hoverEnabled: true
                             ToolTip.visible: containsMouse
-                            ToolTip.text: qsTr("Toggle GIF recording")
-                            onClicked: {
-                                gifToggle.isActive = !gifToggle.isActive;
-                                Parameters.setIsGifRecording(gifToggle.isActive);
-                            }
+                            ToolTip.text: qsTr("Record the next generation as a GIF")
+                            onClicked: Parameters.setIsGifRecording(!gifToggle.isActive)
                         }
                     }
 

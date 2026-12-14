@@ -26,8 +26,6 @@ signals:
     void algorithmFinished();  // Сигнал для інформування UI
 
 private:
-    void startGifRecording();
-    void stopGifRecording();
     bool executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName);
     /// Parameters::grain_smooth: cleans the finished structure in place, before anything reads it.
     void cleanGrains(Parent_Algorithm& algorithm, const QString& algorithmName);

@@ -1,4 +1,4 @@
-QT += core gui widgets quick testlib sql
+QT += core gui widgets quick testlib sql concurrent
 CONFIG += console c++17 testcase
 CONFIG -= app_bundle
 
@@ -57,6 +57,7 @@ SOURCES += \
     ../parameters.cpp \
     ../parent_algorithm.cpp \
     ../growthrecorder.cpp \
+    ../gifencoder.cpp \
     ../polycrystall.cpp \
     ../probability_algorithm.cpp \
     ../algorithmplugin.cpp \
@@ -83,6 +84,7 @@ HEADERS += \
     ../parameters.h \
     ../parent_algorithm.h \
     ../growthrecorder.h \
+    ../gifencoder.h \
     ../polycrystall.h \
     ../probability_algorithm.h \
     ../algorithmplugin.h \

@@ -153,6 +153,7 @@ SOURCES += \
         parameters.cpp \
         parent_algorithm.cpp \
         growthrecorder.cpp \
+        gifencoder.cpp \
         polycrystall.cpp \
         probability_algorithm.cpp \
         renderopengl.cpp \
@@ -258,6 +259,7 @@ HEADERS += \
     paramfield.h \
     parent_algorithm.h \
     growthrecorder.h \
+    gifencoder.h \
     phasematerial.h \
     polycrystall.h \
     probability_algorithm.h \

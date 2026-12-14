@@ -114,6 +114,30 @@ void OpenGLWidgetQML::configureRenderer(RenderOpenGL* r) const
     r->setShowOrientations(showOrientations);
 }
 
+std::unique_ptr<OpenGLWidgetQML> OpenGLWidgetQML::recordingView(QSize size)
+{
+    // Construction registers the item. Keep the live view active throughout
+    // export, including while Qt processes events between frames.
+    auto* live = instance;
+    auto view = std::make_unique<OpenGLWidgetQML>();
+    instance = live;
+    view->setSize(QSizeF(size));
+    view->setShowCornerAxes(false);
+    if (live) {
+        view->colors = live->colors;
+        view->numColors = int(view->colors.size());
+        view->setBackgroundColor(live->backgroundColor());
+        view->setShadingModel(live->shadingModel());
+        view->setAoStrength(live->aoStrength());
+        view->setDepthCue(live->depthCue());
+        view->setOutlineKind(live->outlineKind());
+        view->setOutlineWidth(live->outlineWidth());
+        view->setPlotWireFrame(live->outlines());
+        view->setCellFrame(live->cellFrame());
+    }
+    return view;
+}
+
 QImage OpenGLWidgetQML::renderHeadless(QSize pixelSize, RenderOpenGL::CaptureBackground background)
 {
     if (pixelSize.isEmpty()) return QImage();
