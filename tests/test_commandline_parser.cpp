@@ -713,6 +713,10 @@ void TestCommandlineParser::testGifOptions()
     QVERIFY(!Parameters::instance()->getIsAnimation());
     QCOMPARE(options.mode, gif::Mode::Generation);
     QCOMPARE(options.frames, 60);
+    QCOMPARE(options.playbackCount(32), 32);
+    QCOMPARE(options.playbackCount(64), 60);
+    QCOMPARE(options.duration(options.playbackCount(32)), 2.13);
+    QCOMPARE(options.duration(options.playbackCount(64)), 4.0);
     QCOMPARE(options.fps, 15);
     QCOMPARE(options.size, 720);
     QVERIFY(!options.rotate);
@@ -734,6 +738,7 @@ void TestCommandlineParser::testGifOptions()
         QVERIFY(parser.parse(args + QStringList{"--gif_mode", mode, "--gif_frames", "0"}));
         QVERIFY2(Commandline_Parser::processOptions(parser, &error, &options), qPrintable(error));
         QCOMPARE(options.frames, 0);
+        QCOMPARE(options.playbackCount(64), options.mode == gif::Mode::Turntable ? 1 : 64);
         QCOMPARE(options.mode, QString(mode) == "animation" ? gif::Mode::Animation :
                                QString(mode) == "turntable" ? gif::Mode::Turntable : gif::Mode::Generation);
         QCOMPARE(Parameters::instance()->getIsAnimation(), options.mode == gif::Mode::Animation);
@@ -742,6 +747,30 @@ void TestCommandlineParser::testGifOptions()
     QVERIFY(parser.parse(args + QStringList{"--animate"}));
     QVERIFY2(Commandline_Parser::processOptions(parser, &error, &options), qPrintable(error));
     QCOMPARE(options.mode, gif::Mode::Animation);
+
+    // Saved toolbar values use the same validation as command line arguments.
+    QVERIFY(options.setOption("size", "256").isEmpty());
+    QVERIFY(options.setOption("frames", "9").isEmpty());
+    QVERIFY(options.setOption("fps", "12").isEmpty());
+    QVERIFY(options.setOption("rotate", "0").isEmpty());
+    QVERIFY(options.setOption("mode", "turntable").isEmpty());
+    QCOMPARE(options.playbackCount(2), 9);
+    QCOMPARE(options.duration(9), 0.75);
+    const gif::Settings active = options;
+    QVERIFY(options.setOption("mode", "generation").isEmpty());
+    QVERIFY(options.setOption("frames", "0").isEmpty());
+    QCOMPARE(options.playbackCount(32), 32);
+    QVERIFY(!options.rotate);
+    QCOMPARE(active.mode, gif::Mode::Turntable);
+    QCOMPARE(active.playbackCount(32), 9);
+    QVERIFY(!options.setOption("size", "15").isEmpty());
+    QVERIFY(!options.setOption("fps", "101").isEmpty());
+    QVERIFY(!options.setOption("frames", "1").isEmpty());
+    QVERIFY(!options.setOption("mode", "auto").isEmpty());
+    QCOMPARE(options.size, 256);
+    QCOMPARE(options.fps, 12);
+    QCOMPARE(options.frames, 0);
+    QCOMPARE(options.mode, gif::Mode::Generation);
 }
 
 void TestCommandlineParser::testInvalidGifOptions()

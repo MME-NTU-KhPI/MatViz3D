@@ -2072,28 +2072,14 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
             return setErr("--gif requires --nogui --autostart");
         if (!parser.value("gif").endsWith(".gif", Qt::CaseInsensitive))
             return setErr("--gif expects a .gif file");
-        auto number = [&](const QString& name, int min, int max, int& value) {
-            if (!parser.isSet(name)) return true;
-            bool ok = false;
-            value = parser.value(name).toInt(&ok);
-            if (!ok || value < min || value > max)
-                return setErr(QString("--%1 expects an integer in %2..%3").arg(name).arg(min).arg(max));
-            return true;
-        };
-        int loop = recording.loop;
-        const auto mode = parser.value("gif_mode");
-        if (mode == "turntable") recording.mode = gif::Mode::Turntable;
-        else if (mode == "animation") recording.mode = gif::Mode::Animation;
-        else if (parser.isSet("gif_mode") && mode != "generation")
-            return setErr("--gif_mode expects generation, animation or turntable");
-        if (!number("gif_frames", 0, 10000, recording.frames)) return false;
-        if (recording.frames == 1)
-            return setErr("--gif_frames expects 0 (all states) or 2..10000");
-        if (!number("gif_fps", 1, 100, recording.fps) ||
-            !number("gif_size", 16, 4096, recording.size) ||
-            !number("gif_loop", 0, 1, loop)) return false;
+        for (const QString& key : {QStringLiteral("mode"), QStringLiteral("frames"), QStringLiteral("fps"),
+                                   QStringLiteral("size"), QStringLiteral("loop")}) {
+            const QString name = "gif_" + key;
+            if (!parser.isSet(name)) continue;
+            const QString problem = recording.setOption(key, parser.value(name));
+            if (!problem.isEmpty()) return setErr(problem);
+        }
         recording.rotate = parser.isSet("gif_rotate");
-        recording.loop = loop != 0;
     } else {
         for (const auto& name : parser.optionNames())
             if (name.startsWith("gif_"))
