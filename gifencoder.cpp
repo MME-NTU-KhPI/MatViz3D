@@ -5,6 +5,7 @@
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <array>
+#include <numeric>
 #include <unordered_map>
 #include <vector>
 
@@ -14,98 +15,145 @@ void word(QByteArray& out, int value)
     out.append(char(value)).append(char(value >> 8));
 }
 
-int bin(QRgb c)
+int channel(QRgb color, int axis)
 {
-    return (qRed(c) >> 3) * 1024 + (qGreen(c) >> 3) * 32 + (qBlue(c) >> 3);
+    return (color >> (8 * axis)) & 255;
 }
 
-// A weighted median cut per frame. Give both sides of visible boundaries
-// extra votes so small adjacent grains compete with large uniform faces.
-// One lookup per RGB bin, without dithering or temporal noise.
+// Keep exact RGB values through palette selection. In particular two adjacent
+// colours in the same 5-bit bin can still be represented independently.
 QByteArray quantize(const QImage& image, QByteArray& palette)
 {
     struct Sample {
-        int weight = 0;
-        std::array<qint64, 3> rgb{};
+        QRgb color;
+        int weight;
+        int index;
     };
-    std::vector<Sample> histogram(32768);
-    std::vector<int> used;
-    QByteArray pixels(image.width() * image.height(), char(0));
-    for (int y = 0; y < image.height(); ++y) {
-        const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
-        const auto* above = y ? reinterpret_cast<const QRgb*>(image.constScanLine(y-1)) : row;
-        const auto* below = y+1 < image.height() ? reinterpret_cast<const QRgb*>(image.constScanLine(y+1)) : row;
-        for (int x = 0; x < image.width(); ++x) {
-            const QRgb c = row[x];
-            const int key = bin(c);
-            auto& sample = histogram[key];
-            if (!sample.weight) used.push_back(key);
-            const bool edge = (x && bin(row[x-1]) != key) ||
-                              (x+1 < image.width() && bin(row[x+1]) != key) ||
-                              bin(above[x]) != key || bin(below[x]) != key;
-            const int weight = edge ? 8 : 1;
-            sample.weight += weight;
-            sample.rgb[0] += weight * qRed(c);
-            sample.rgb[1] += weight * qGreen(c);
-            sample.rgb[2] += weight * qBlue(c);
+    std::unordered_map<QRgb, int> lookup;
+    std::vector<Sample> samples;
+    // Bound the histogram even for a 4096² view with millions of distinct
+    // shades. Only unusually rich frames need the six-bit fallback.
+    auto histogram = [&](QRgb mask) {
+        for (int y = 0; y < image.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            const auto* above = y ? reinterpret_cast<const QRgb*>(image.constScanLine(y-1)) : row;
+            const auto* below = y+1 < image.height() ? reinterpret_cast<const QRgb*>(image.constScanLine(y+1)) : row;
+            for (int x = 0; x < image.width(); ++x) {
+                const QRgb c = row[x];
+                auto [it, inserted] = lookup.try_emplace(c & mask, int(samples.size()));
+                if (inserted) {
+                    if (mask == 0xffffffffu && samples.size() == 65536) return false;
+                    samples.push_back({c, 0, it->second});
+                }
+                // Give visible transitions extra weight without treating every
+                // one-level shading gradient as a grain boundary.
+                const auto edge = [c](QRgb other) {
+                    return std::abs(qRed(c) - qRed(other)) + std::abs(qGreen(c) - qGreen(other))
+                         + std::abs(qBlue(c) - qBlue(other)) >= 24;
+                };
+                const bool boundary = (x && edge(row[x-1])) || (x+1 < image.width() && edge(row[x+1]))
+                                   || edge(above[x]) || edge(below[x]);
+                samples[it->second].weight += boundary ? 4 : 1;
+            }
         }
-    }
-    for (int key : used) {
-        auto& sample = histogram[key];
-        for (auto& channel : sample.rgb) channel /= sample.weight;
+        return true;
+    };
+    QRgb mask = 0xffffffffu;
+    if (!histogram(mask)) {
+        lookup.clear();
+        samples.clear();
+        mask = 0xfffcfcfcu;
+        histogram(mask);
     }
 
+    // Split along the channel with the largest weighted squared error.
+    // Use sample IDs for sorting so that the pixel lookup stays valid.
     struct Box { int begin, end, axis, weight; qint64 score; };
+    std::vector<int> order(samples.size());
+    std::iota(order.begin(), order.end(), 0);
     auto box = [&](int begin, int end) {
         Box b{begin, end, 0, 0, 0};
-        std::array<int, 3> lo{255, 255, 255}, hi{};
+        std::array<qint64, 3> sum{}, squares{};
         for (int i = begin; i < end; ++i) {
-            const auto& s = histogram[used[i]];
+            const auto& s = samples[order[i]];
             b.weight += s.weight;
             for (int a = 0; a < 3; ++a) {
-                lo[a] = std::min(lo[a], int(s.rgb[a]));
-                hi[a] = std::max(hi[a], int(s.rgb[a]));
+                const int v = channel(s.color, a);
+                sum[a] += qint64(v) * s.weight;
+                squares[a] += qint64(v*v) * s.weight;
             }
         }
         for (int a = 0; a < 3; ++a) {
-            const int range = hi[a] - lo[a];
-            const qint64 score = qint64(b.weight) * range * range;
+            const qint64 score = squares[a] - qint64(double(sum[a]) * sum[a] / b.weight);
             if (score > b.score) { b.score = score; b.axis = a; }
         }
         return b;
     };
-    std::vector<Box> boxes{box(0, int(used.size()))};
-    while (boxes.size() < 256) {
-        auto it = std::max_element(boxes.begin(), boxes.end(),
-                                   [](const Box& a, const Box& b) { return a.score < b.score; });
-        if (!it->score) break;
-        const Box b = *it;
-        std::sort(used.begin() + b.begin, used.begin() + b.end, [&](int i, int j) {
-            const auto d = histogram[i].rgb[b.axis] - histogram[j].rgb[b.axis];
-            return d ? d < 0 : i < j;
-        });
-        int mid = b.begin, sum = 0;
-        while (mid < b.end - 1 && sum * 2 < b.weight)
-            sum += histogram[used[mid++]].weight;
-        *it = box(b.begin, mid);
-        boxes.push_back(box(mid, b.end));
-    }
+
     palette = QByteArray(768, 0);
-    std::vector<char> indices(histogram.size());
-    for (int k = 0; k < int(boxes.size()); ++k) {
-        const Box& b = boxes[k];
-        std::array<qint64, 3> sum{};
-        for (int i = b.begin; i < b.end; ++i) {
-            indices[used[i]] = char(k);
-            const auto& s = histogram[used[i]];
-            for (int a = 0; a < 3; ++a) sum[a] += s.rgb[a] * s.weight;
+    if (samples.size() > 256) {
+        std::vector<Box> boxes{box(0, int(order.size()))};
+        while (boxes.size() < 256) {
+            auto it = std::max_element(boxes.begin(), boxes.end(),
+                                       [](const Box& a, const Box& b) { return a.score < b.score; });
+            const Box b = *it;
+            std::sort(order.begin() + b.begin, order.begin() + b.end, [&](int i, int j) {
+                const int d = channel(samples[i].color, b.axis) - channel(samples[j].color, b.axis);
+                return d ? d < 0 : i < j;
+            });
+            int mid = b.begin, sum = 0;
+            while (mid < b.end - 1 && sum * 2 < b.weight)
+                sum += samples[order[mid++]].weight;
+            *it = box(b.begin, mid);
+            boxes.push_back(box(mid, b.end));
         }
-        for (int a = 0; a < 3; ++a) palette[3*k+a] = char(sum[a] / b.weight);
+        for (int k = 0; k < 256; ++k)
+            for (int i = boxes[k].begin; i < boxes[k].end; ++i)
+                samples[order[i]].index = k;
     }
+
+    // Box boundaries rarely coincide with the closest palette colour.
+    // Refine weighted means and remap each distinct shade, never dither.
+    std::array<QRgb, 256> colors{};
+    for (int pass = 0; pass < 3; ++pass) {
+        std::array<std::array<qint64, 3>, 256> sum{};
+        std::array<int, 256> weight{};
+        for (const auto& s : samples) {
+            weight[s.index] += s.weight;
+            for (int a = 0; a < 3; ++a)
+                sum[s.index][a] += qint64(channel(s.color, a)) * s.weight;
+        }
+        for (int k = 0; k < 256; ++k) {
+            if (!weight[k]) continue;
+            auto mean = [&](int a) { return int((sum[k][a] + weight[k]/2) / weight[k]); };
+            colors[k] = qRgb(mean(2), mean(1), mean(0));
+        }
+        if (samples.size() <= 256) break;
+        bool changed = false;
+        for (auto& s : samples) {
+            int best = 3*256*256, index = 0;
+            for (int k = 0; k < 256; ++k) {
+                const int r = qRed(s.color) - qRed(colors[k]);
+                const int g = qGreen(s.color) - qGreen(colors[k]);
+                const int b = qBlue(s.color) - qBlue(colors[k]);
+                const int distance = r*r + g*g + b*b;
+                if (distance < best) { best = distance; index = k; }
+            }
+            changed |= index != s.index;
+            s.index = index;
+        }
+        if (!changed) break;
+    }
+    for (int k = 0; k < 256; ++k) {
+        palette[3*k] = char(qRed(colors[k]));
+        palette[3*k+1] = char(qGreen(colors[k]));
+        palette[3*k+2] = char(qBlue(colors[k]));
+    }
+    QByteArray pixels(image.width() * image.height(), char(0));
     for (int y = 0; y < image.height(); ++y) {
         const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
         for (int x = 0; x < image.width(); ++x)
-            pixels[y * image.width() + x] = indices[bin(row[x])];
+            pixels[y * image.width() + x] = char(samples[lookup.at(row[x] & mask)].index);
     }
     return pixels;
 }

@@ -161,6 +161,80 @@ void TestGrowthRecorder::gifRoundTrip()
     QCOMPARE(ms, 400);
 }
 
+void TestGrowthRecorder::gifFrameTiming()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("timing.gif");
+    gif::Settings options;
+    options.frames = 61;
+    options.size = 16;
+    auto render = [](int k) {
+        QImage image(16, 16, QImage::Format_RGB32);
+        image.fill(qRgb(k, 0, 0));
+        return image;
+    };
+    for (int fps : {1, 15, 24, 25, 30, 50, 60, 100}) {
+        options.fps = fps;
+        QString error;
+        QVERIFY2(gif::write(path, options, render, [](int) { return true; }, error), qPrintable(error));
+        // Inspect the encoded centiseconds directly. Some readers lengthen
+        // a 10 ms delay before exposing it to the caller.
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data = file.readAll();
+        const QByteArray control("\x21\xf9\x04", 3);
+        qsizetype pos = 0;
+        int elapsed = 0;
+        for (int k = 1; k <= options.frames; ++k) {
+            pos = data.indexOf(control, pos);
+            QVERIFY(pos >= 0 && pos + 8 <= data.size());
+            const int delay = uchar(data[pos+4]) + 256 * uchar(data[pos+5]);
+            QVERIFY(delay == 100 / fps || delay == (100 + fps - 1) / fps);
+            elapsed += delay;
+            QVERIFY(2 * std::abs(elapsed * fps - k * 100) <= fps);
+            pos += 8;
+        }
+        QCOMPARE(elapsed, (options.frames * 100 + fps / 2) / fps);
+    }
+}
+
+void TestGrowthRecorder::gifPalette()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = dir.filePath("colours.gif");
+    gif::Settings options;
+    options.frames = 2;
+    options.size = 64;
+    auto render = [](int k) {
+        QImage image(64, 64, QImage::Format_RGB32);
+        for (int y = 0; y < 64; ++y)
+            for (int x = 0; x < 64; ++x) {
+                // Two adjacent shades in a single RGB555 bin, then a
+                // shaded two-grain interface with over 256 distinct colours.
+                image.setPixel(x, y, k == 0 ? (x < 32 ? qRgb(80, 80, 80) : qRgb(87, 87, 87))
+                                            : qRgb(x < 32 ? 80 : 160, 96 + y, 128 + x % 8));
+            }
+        return image;
+    };
+    QString error;
+    QVERIFY2(gif::write(path, options, render, [](int) { return true; }, error), qPrintable(error));
+    QImageReader reader(path);
+    QCOMPARE(reader.read().convertToFormat(QImage::Format_RGB32), render(0));
+    const auto decoded = reader.read();
+    QVERIFY(!decoded.isNull());
+    const auto original = render(1);
+    for (int y = 0; y < 64; ++y) {
+        QVERIFY(qRed(decoded.pixel(32, y)) - qRed(decoded.pixel(31, y)) >= 75);
+        for (int x = 0; x < 64; ++x) {
+            const QRgb a = original.pixel(x, y), b = decoded.pixel(x, y);
+            QVERIFY(std::abs(qGreen(a) - qGreen(b)) <= 3);
+            QVERIFY(std::abs(qBlue(a) - qBlue(b)) <= 3);
+        }
+    }
+}
+
 void TestGrowthRecorder::gifCancellation()
 {
     QTemporaryDir dir;
