@@ -11,6 +11,9 @@ private slots:
     void algorithms_data();
     void algorithms();
     void frameSelection();
+    void connectedFronts();
+    void periodicAndDetachedFronts();
+    void uniformPolycrystall();
     void memoryLimit();
     void gifRoundTrip();
     void gifFrameTiming();

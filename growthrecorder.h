@@ -19,9 +19,10 @@ public:
     size_t stride() const { return m_stride; }
     size_t journalBytes() const;
 
-    // Indices into the recorded steps. Repeated indices hold the same frame.
+    // Cumulative change counts, including positions inside a recorded step.
+    // Partial steps are for presentation only. The journal stays immutable.
     std::vector<size_t> selectFrames(int count) const;
-    std::shared_ptr<VoxelGrid> replay(size_t step) const;
+    std::shared_ptr<VoxelGrid> replay(size_t volume, bool periodic = false) const;
 
 private:
     struct Change { uint32_t index; int32_t id; };
@@ -30,6 +31,8 @@ private:
         size_t cumulative;
         std::vector<Change> changes;
     };
+    void applyFront(VoxelGrid& frame, const std::vector<Change>& changes,
+                    size_t count, bool periodic) const;
     bool append(const VoxelGrid& grid, size_t& count);
     size_t total() const { return m_steps.empty() ? 0 : m_steps.back().cumulative; }
 

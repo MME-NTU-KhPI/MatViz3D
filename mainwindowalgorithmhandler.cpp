@@ -37,18 +37,19 @@ bool renderGif(const GrowthRecorder& recording, const QString& path, const gif::
     auto view = OpenGLWidgetQML::recordingView(size);
     const auto frames = recording.selectFrames(options.frames);
     const bool turntable = recording.isTurntable();
+    const bool periodic = Parameters::instance()->getIsPeriodic();
     // Only the camera changes in a turntable. Hold repeated growth frames
     // without rebuilding the mesh, and never crop to the growing front.
     size_t previous = 0;
     QImage image;
     auto render = [&](int k) -> QImage {
-        const size_t step = turntable ? frames.back() : frames[k];
-        const bool changed = k == 0 || step != previous;
+        const size_t volume = turntable ? frames.back() : frames[k];
+        const bool changed = k == 0 || volume != previous;
         if (changed) {
-            auto grid = recording.replay(step);
+            auto grid = recording.replay(volume, periodic);
             if (!grid) return {};
             view->setVoxels(std::move(grid));
-            previous = step;
+            previous = volume;
         }
         if (turntable || options.rotate)
             view->setYRotation(-45 * 16 + qRound(360.0 * 16 * k / options.frames));
