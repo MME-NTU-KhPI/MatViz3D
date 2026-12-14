@@ -5,6 +5,7 @@
 #include <QDir>
 #include <setjmp.h>
 #include "commandline_parser.h"
+#include "gifencoder.h"
 #include "config_source.h"
 #include "parameters.h"
 #include "texturelibrary.h"
@@ -697,6 +698,64 @@ void TestCommandlineParser::testCliCallerPathGracefulErrors()
     QVERIFY(!Commandline_Parser::processOptions(parser, &err));
     QVERIFY(!err.isEmpty());
     QVERIFY(err.contains("Option --size", Qt::CaseInsensitive));
+}
+
+void TestCommandlineParser::testGifOptions()
+{
+    QCommandLineParser parser;
+    Commandline_Parser::setupParser(parser);
+    const QStringList args{"MatViz3D", "--nogui", "--autostart", "--gif", "growth.GIF"};
+    QVERIFY(parser.parse(args));
+    gif::Settings options;
+    QString error;
+    QVERIFY2(Commandline_Parser::processOptions(parser, &error, &options), qPrintable(error));
+    QVERIFY(Parameters::instance()->getIsGifRecording());
+    QVERIFY(!Parameters::instance()->getIsAnimation());
+    QCOMPARE(options.frames, 60);
+    QCOMPARE(options.fps, 15);
+    QCOMPARE(options.size, 720);
+    QVERIFY(!options.rotate);
+    QVERIFY(options.loop);
+
+    Parameters::resetDefaults();
+    QVERIFY(parser.parse(args + QStringList{"--gif_frames", "12", "--gif_fps", "8",
+                                            "--gif_size", "256", "--gif_rotate", "--gif_loop", "0"}));
+    QVERIFY2(Commandline_Parser::processOptions(parser, &error, &options), qPrintable(error));
+    QVERIFY(Parameters::instance()->getIsGifRecording());
+    QCOMPARE(options.frames, 12);
+    QCOMPARE(options.fps, 8);
+    QCOMPARE(options.size, 256);
+    QVERIFY(options.rotate);
+    QVERIFY(!options.loop);
+}
+
+void TestCommandlineParser::testInvalidGifOptions()
+{
+    QCommandLineParser parser;
+    Commandline_Parser::setupParser(parser);
+    const QStringList cases[] = {
+        {"--gif", "bad.png"},
+        {"--gif_frames", "10"},
+        {"--gif_rotate"},
+        {"--gif", "a.gif", "--gif_frames", "1"},
+        {"--gif", "a.gif", "--gif_frames", "10001"},
+        {"--gif", "a.gif", "--gif_fps", "0"},
+        {"--gif", "a.gif", "--gif_fps", "101"},
+        {"--gif", "a.gif", "--gif_size", "big"},
+        {"--gif", "a.gif", "--gif_size", "4097"},
+        {"--gif", "a.gif", "--gif_loop", "2"}
+    };
+    for (const auto& args : cases) {
+        QVERIFY(parser.parse(QStringList{"MatViz3D", "--nogui", "--autostart"} + args));
+        QString error;
+        QVERIFY(!Commandline_Parser::processOptions(parser, &error));
+        QVERIFY2(error.contains("--gif"), qPrintable(error));
+        QVERIFY(!Parameters::instance()->getIsGifRecording());
+    }
+    QVERIFY(parser.parse({"MatViz3D", "--nogui", "--gif", "unused.gif"}));
+    QString error;
+    QVERIFY(!Commandline_Parser::processOptions(parser, &error));
+    QVERIFY(error.contains("--autostart"));
 }
 
 void TestCommandlineParser::testYieldSettingsAutoResolution()

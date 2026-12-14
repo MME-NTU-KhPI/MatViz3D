@@ -2,6 +2,8 @@
 #define MAINWINDOWALGORITHMHANDLER_H
 
 #include "algorithmfactory.h"
+#include "growthrecorder.h"
+#include "gifencoder.h"
 #include <QObject>
 #include <ctime>
 
@@ -16,6 +18,7 @@ public:
     /// False when nothing was generated (invalid parameters, unknown algorithm, no memory,
     /// or the last window was closed during an animation).
     bool runAlgorithm(const QString& algorithmName);
+    bool saveHeadlessGif(const QString& path, const gif::Settings& options, QString& error);
     void logExecutionTime(clock_t start_time);
     void setAlgorithmFlags(Parent_Algorithm& algorithm);
     // Headless solve of the current grid. false (reason logged) when there is
@@ -26,6 +29,7 @@ signals:
     void algorithmFinished();  // Сигнал для інформування UI
 
 private:
+    std::unique_ptr<GrowthRecorder> m_headlessRecording;
     bool executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName);
     /// Parameters::grain_smooth: cleans the finished structure in place, before anything reads it.
     void cleanGrains(Parent_Algorithm& algorithm, const QString& algorithmName);

@@ -187,6 +187,7 @@ bool MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
         return false;
     }
 
+    m_headlessRecording.reset();
     if (!validateParameters()) return false;
 
     registerAlgorithms();
@@ -380,6 +381,11 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     algorithm.CleanUp();
     if (recording && ogl)
         saveRecording(*recording, totalColors);
+    else if (recording) {
+        if (totalColors > 256)
+            qWarning() << "[GIF] More than 256 grains. MP4 is recommended to preserve distinct colours.";
+        m_headlessRecording = std::move(recording);
+    }
     return true;
 }
 
@@ -409,6 +415,23 @@ void MainWindowAlgorithmHandler::cleanGrains(Parent_Algorithm& algorithm, const 
                              .arg(algorithmName).arg(passes)
                              .arg(100.0 * double(changed) / (double(n) * n * n), 0, 'f', 3)
                              .arg(before).arg(after).arg(seconds, 0, 'f', 3);
+}
+
+bool MainWindowAlgorithmHandler::saveHeadlessGif(const QString& path, const gif::Settings& options,
+                                                 QString& error)
+{
+    // Release the journal before any subsequent screenshot or stress solve.
+    auto recording = std::move(m_headlessRecording);
+    if (!recording) {
+        error = QStringLiteral("No growth recording available");
+        return false;
+    }
+    try {
+        return renderGif(*recording, path, options, [](int) { return true; }, error);
+    } catch (const std::bad_alloc&) {
+        error = QStringLiteral("Not enough memory to render the recording");
+        return false;
+    }
 }
 
 void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)

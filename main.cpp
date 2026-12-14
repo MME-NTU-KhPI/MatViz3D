@@ -138,7 +138,8 @@ int main(int argc, char *argv[])
     }
 
     // ── Process configuration file and command-line options ───────────────
-    if (!Commandline_Parser::processOptions(parser)) {
+    gif::Settings gifOptions;
+    if (!Commandline_Parser::processOptions(parser, nullptr, &gifOptions)) {
         return 1;
     }
 
@@ -175,6 +176,16 @@ int main(int argc, char *argv[])
                     qCritical().noquote() << "HDF5 export failed:" << err;
             }
             return 3;
+        }
+
+        if (parser.isSet("gif")) {
+            const QString path = parser.value("gif");
+            QString error;
+            if (!handler.saveHeadlessGif(path, gifOptions, error)) {
+                qCritical().noquote() << "GIF export failed:" << path << error;
+                return 4;
+            }
+            qInfo().noquote() << "[GIF] Saved" << path;
         }
 
         // --screenshot: a picture of the structure, rendered without a window.

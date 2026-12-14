@@ -15,6 +15,8 @@ private slots:
     void testParseLatticeEnumDirect();
     void testValidOptionsSetParameters();
     void testInvalidOptionsRejected();
+    void testGifOptions();
+    void testInvalidGifOptions();
 
     void testJsonSourceMapsKeysCorrectly();
     void testJsonSourceNestedFlattening();
