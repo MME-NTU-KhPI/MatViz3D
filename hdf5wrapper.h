@@ -83,7 +83,9 @@ private:
     static std::string fullPath(const std::string& dataGroup, const std::string& dataSetName);
 };
 
-void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver = QString());
+/// voxels, n: the cube written under the same prefix; its grains are counted into geometry/numGrains.
+void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, int32_t*** voxels, int n,
+                                const QString& solver = QString());
 GeomMetadata readGeometryMetadataFromHDF5(HDF5Wrapper& hdf5, const std::string& prefix);
 bool applyGeometryMetadataToParameters(const GeomMetadata& meta);
 

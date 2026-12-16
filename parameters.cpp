@@ -66,6 +66,7 @@ QString Parameters::csv_output = "";
 float Parameters::wave_coefficient = 0.0f;
 float Parameters::wave_spread;
 int Parameters::initial_nuclei_count = 1;
+int Parameters::grain_smooth = 0;
 bool Parameters::is_wave_generation = false;
 double Parameters::wave_peak_fraction = 0.20;
 double Parameters::wave_end_fraction = 0.60;
@@ -248,6 +249,7 @@ void Parameters::resetDefaults()
     wave_coefficient = 0.0f;
     wave_spread = 0.0f;
     initial_nuclei_count = 1;
+    grain_smooth = 0;
     is_wave_generation = false;
     wave_peak_fraction = 0.20;
     wave_end_fraction = 0.60;
@@ -1416,6 +1418,19 @@ void Parameters::setInitialNucleiCount(int value)
     if (initial_nuclei_count != value) {
         initial_nuclei_count = value;
         emit initialNucleiCountChanged();
+    }
+}
+
+void Parameters::setGrainSmooth(int value)
+{
+    if (value < 0 || value > kMaxGrainSmooth) {
+        qWarning().noquote() << QString("[Parameters] grain_smooth must be 0 to %1; got %2, kept %3")
+                                    .arg(kMaxGrainSmooth).arg(value).arg(grain_smooth);
+        return;
+    }
+    if (grain_smooth != value) {
+        grain_smooth = value;
+        emit grainSmoothChanged();
     }
 }
 

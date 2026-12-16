@@ -200,6 +200,7 @@ else: unix:!android: target.path = /opt/$${TARGET}/bin
 
 HEADERS += \
     claimgrid.hpp \
+    grainclean.hpp \
     colormap.hpp \
     cornergizmo.hpp \
     commandline_parser.h \

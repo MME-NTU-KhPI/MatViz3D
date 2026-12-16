@@ -271,7 +271,7 @@ void StressAnalysis::estimateStressWithANSYS(short int numCubes, short int numPo
         hdf5.write(prefix, "num_samples", num_samples);
         hdf5.write(prefix, "num_calib",   num_calib);
         hdf5.write(prefix, "strain_val",  float(strain_val));
-        saveGeometryMetadataToHDF5(hdf5, prefix, QStringLiteral("ansys"));
+        saveGeometryMetadataToHDF5(hdf5, prefix, voxels ? voxels : Parameters::voxels, N, QStringLiteral("ansys"));
 
         qDebug() << "[StressAnalysis] Writing per-step results ("
                  << (int)wr->eps_as_loading.size() << "steps)...";

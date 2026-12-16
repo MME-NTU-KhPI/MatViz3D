@@ -981,6 +981,7 @@ static std::vector<ParamField> probabilitySchema()
         { "initial_nuclei_count","Initial nuclei",        ParamField::Int,    1, 1, 100000, {}, "main" },
         { "wave_peak_fraction",  "Nucl peak (solid frac)", ParamField::Double, 0.20, 0.01, 0.90, {}, "main" },
         { "wave_end_fraction",   "Nucl end (solid frac)",  ParamField::Double, 0.60, 0.05, 0.95, {}, "main" },
+        { "grain_smooth", "Boundary smoothing passes", ParamField::Int, 0, 0, Parameters::kMaxGrainSmooth, {}, "main" },
     };
 
     s.push_back(materialParamField());

@@ -256,6 +256,7 @@ static std::vector<ParamField> polycrystallSchema()
         dirField,
         { "polycrystall_neighborhood", "Neighborhood", ParamField::Enum, "Moore (26)", {}, {},
          { "Moore (26)", "von Neumann (6)", "Radial (18)" }, "main" },
+        { "grain_smooth", "Boundary smoothing passes", ParamField::Int, 0, 0, Parameters::kMaxGrainSmooth, {}, "main" },
     };
 
     s.push_back(materialParamField());

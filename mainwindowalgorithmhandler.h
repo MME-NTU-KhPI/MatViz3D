@@ -25,6 +25,8 @@ private:
     void startGifRecording();
     void stopGifRecording();
     void executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName);
+    /// Parameters::grain_smooth: cleans the finished structure in place, before anything reads it.
+    void cleanGrains(Parent_Algorithm& algorithm, const QString& algorithmName);
 };
 
 #endif // MAINWINDOWALGORITHMHANDLER_H

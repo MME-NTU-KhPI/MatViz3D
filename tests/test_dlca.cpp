@@ -104,7 +104,7 @@ int savedRankAttribute(const QString& path)
 {
     {
         HDF5Wrapper hdf5(path.toStdString());
-        saveGeometryMetadataToHDF5(hdf5, "/1");
+        saveGeometryMetadataToHDF5(hdf5, "/1", nullptr, 0);
     }
     hid_t file = H5Fopen(path.toUtf8().constData(), H5F_ACC_RDONLY, H5P_DEFAULT);
     if (file < 0) return -2;
