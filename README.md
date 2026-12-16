@@ -304,6 +304,7 @@ MatViz3D --neural 12345 --neural_compare
 | `--ellipse_order <p>` | Superellipsoid exponent |
 | `--stefan_number <v>` | Stefan (cooling) number |
 | `--wave_generation`, `--initial_nuclei <n>`, `--wave_peak_fraction <0..1>`, `--wave_end_fraction <0..1>` | Continuous wave nucleation |
+| `--grain_smooth <0..10>` | Cleanup after growth, also for Polycrystall (default 0 = off): N majority passes (3×3×3) over the grain boundaries, then only the largest connected part of every grain. The solver, CSV, HDF5 and 3D view all get the cleaned cube. Small grains may disappear; ids are not renumbered, so `geometry/numGrains` is the number of grains and `numPoints` the number of seeds. |
 | **Composite** | |
 | `--composite_dim <1d\|2d\|3d>`, `--composite_packing <square\|hexagonal>` | Fibre families and lattice |
 | `--fiber_volume_fraction <0..1>`, `--fibers_per_row <n>` | Target V<sub>f</sub> and lattice density |
@@ -686,6 +687,7 @@ MatViz3D --neural 12345 --neural_compare
 | `--ellipse_order <p>` | Степінь суперелiпсоїда |
 | `--stefan_number <v>` | Число Стефана (охолодження) |
 | `--wave_generation`, `--initial_nuclei <n>`, `--wave_peak_fraction <0..1>`, `--wave_end_fraction <0..1>` | Неперервна хвильова нуклеація |
+| `--grain_smooth <0..10>` | Очищення після росту, також для Polycrystall (за замовчуванням 0 = вимкнено): N проходів мажоритарного фільтра 3×3×3 по межах зерен, потім у кожного зерна лишається найбільша зв'язна частина. Розв'язувач, CSV, HDF5 і 3D-вигляд отримують очищений куб. Дрібні зерна можуть зникнути; номери не змінюються, тому кількість зерен – це `geometry/numGrains`, а `numPoints` – кількість зародків. |
 | **Composite** | |
 | `--composite_dim <1d\|2d\|3d>`, `--composite_packing <square\|hexagonal>` | Сім'ї волокон і ґратка |
 | `--fiber_volume_fraction <0..1>`, `--fibers_per_row <n>` | Цільова V<sub>f</sub> і густота ґратки |

@@ -1,4 +1,5 @@
 #include "hdf5wrapper.h"
+#include "grainclean.hpp"
 #include "stressresult.h"
 #include "parameters.h"
 #include "latticefamily.h"
@@ -146,7 +147,7 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
                 hdf5.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size());
+        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size(), grid->rows());
     }
 
     std::vector<std::vector<float>> mat_S(6, std::vector<float>(6));
@@ -271,7 +272,7 @@ QString saveSingleShotResultToHDF5(const QString& filename,
                 hdf5.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size());
+        saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size(), grid->rows());
     }
 
     const int total_columns = EpsEQV + 1; // 22
@@ -1040,7 +1041,8 @@ void HDF5Wrapper::update(const std::string& dataGroup, const std::string& dataSe
     H5Dclose(dataset);
 }
 
-void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver, int cubeSizeIn)
+void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, const QString& solver, int cubeSizeIn,
+                                int32_t*** voxels)
 {
     Parameters* p = Parameters::instance();
     if (!p) return;
@@ -1065,6 +1067,10 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     hdf5.write(geomGroup, "seed",         int(p->getSeed()));
     hdf5.write(geomGroup, "cubeSize",     cubeSize);
     hdf5.write(geomGroup, "numPoints",    p->getPoints());
+    // Ids present in the cube. numPoints stays the number of seeds: readers size their colour and
+    // orientation tables by it, and a cleaned or overgrown structure keeps the ids of its seeds.
+    const int numGrains = voxels && cubeSizeIn > 0 ? static_cast<int>(grainclean::countGrains(voxels, cubeSizeIn)) : 0;
+    if (numGrains > 0) hdf5.write(geomGroup, "numGrains", numGrains);
     hdf5.write(geomGroup, "points_mode",  p->getPointsMode());
     hdf5.write(geomGroup, "is_periodic",  p->getIsPeriodic() ? 1 : 0);
     hdf5.write(geomGroup, "minkowski_p",  float(p->getMinkowskiP()));
@@ -1081,6 +1087,7 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     rootObj["seed"]         = static_cast<qint64>(p->getSeed());
     rootObj["cubeSize"]     = cubeSize;
     rootObj["numPoints"]    = p->getPoints();
+    if (numGrains > 0) rootObj["numGrains"] = numGrains;
     rootObj["points_mode"]  = p->getPointsMode();
     rootObj["is_periodic"]  = p->getIsPeriodic();
     rootObj["minkowski_p"]  = p->getMinkowskiP();
@@ -1454,6 +1461,9 @@ bool applyGeometryMetadataToParameters(const GeomMetadata& meta)
     if (!meta.pointsMode.isEmpty()) p->setPointsMode(meta.pointsMode);
     p->setIsPeriodic(meta.isPeriodic);
     if (meta.minkowskiP > 0.0)     p->setMinkowskiP(meta.minkowskiP);
+
+    // A file written before the option existed holds a structure without cleanup.
+    if (!meta.parameters.contains("grain_smooth")) p->setGrainSmooth(0);
 
     for (auto it = meta.parameters.begin(); it != meta.parameters.end(); ++it) {
         const QString& key = it.key();

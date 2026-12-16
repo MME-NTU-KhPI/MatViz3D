@@ -422,7 +422,7 @@ void StressAnalysisFFT::estimateStressWithFFT(short int numCubes, int numPoints,
         hdf5.write(prefix, "num_samples", num_samples);
         hdf5.write(prefix, "num_calib",   num_calib);
         hdf5.write(prefix, "strain_val",  float(strain_val));
-        saveGeometryMetadataToHDF5(hdf5, prefix, QStringLiteral("fft"), N);
+        saveGeometryMetadataToHDF5(hdf5, prefix, QStringLiteral("fft"), N, voxels);
 
         // per-load-step solve + write + yield extraction (streamed, low memory)
         for (size_t ls = 1; ls <= load_cases.size(); ++ls) {

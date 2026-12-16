@@ -221,6 +221,7 @@ class Parameters : public QObject
     Q_PROPERTY(float wave_spread          READ getWaveSpread         WRITE setWaveSpread         NOTIFY waveSpreadChanged)
     Q_PROPERTY(float stefan_number        READ getStefanNumber       WRITE setStefanNumber       NOTIFY stefanNumberChanged)
     Q_PROPERTY(int   initial_nuclei_count READ getInitialNucleiCount WRITE setInitialNucleiCount NOTIFY initialNucleiCountChanged)
+    Q_PROPERTY(int   grain_smooth         READ getGrainSmooth        WRITE setGrainSmooth        NOTIFY grainSmoothChanged)
     Q_PROPERTY(bool   is_wave_generation  READ getIsWaveGeneration   WRITE setIsWaveGeneration   NOTIFY isWaveGenerationChanged)
     Q_PROPERTY(double wave_peak_fraction  READ getWavePeakFraction   WRITE setWavePeakFraction   NOTIFY wavePeakFractionChanged)
     Q_PROPERTY(double wave_end_fraction   READ getWaveEndFraction    WRITE setWaveEndFraction    NOTIFY waveEndFractionChanged)
@@ -647,6 +648,7 @@ public:
     float getWaveSpread()         const { return wave_spread; }
     float getStefanNumber()       const { return stefan_number; }
     int   getInitialNucleiCount() const { return initial_nuclei_count; }
+    int   getGrainSmooth()        const { return grain_smooth; }
     bool   getIsWaveGeneration()  const { return is_wave_generation; }
     double getWavePeakFraction()  const { return wave_peak_fraction; }
     double getWaveEndFraction()   const { return wave_end_fraction; }
@@ -655,6 +657,8 @@ public:
     Q_INVOKABLE void setWaveSpread(float value);
     Q_INVOKABLE void setStefanNumber(float value);
     Q_INVOKABLE void setInitialNucleiCount(int value);
+    /// Ignored with a warning outside 0 .. kMaxGrainSmooth.
+    Q_INVOKABLE void setGrainSmooth(int value);
     Q_INVOKABLE void setIsWaveGeneration(bool value);
     Q_INVOKABLE void setWavePeakFraction(double value);
     Q_INVOKABLE void setWaveEndFraction(double value);
@@ -706,6 +710,9 @@ public:
     static float wave_coefficient;
     static float wave_spread;
     static int initial_nuclei_count;
+    /// Majority passes over the grown grains, then the largest part of each (grainclean.hpp); 0 = off.
+    static int grain_smooth;
+    static constexpr int kMaxGrainSmooth = 10;
     static bool is_wave_generation;
     static double wave_peak_fraction;
     static double wave_end_fraction;
@@ -852,6 +859,7 @@ signals:
     void waveSpreadChanged();
     void stefanNumberChanged();
     void initialNucleiCountChanged();
+    void grainSmoothChanged();
     void isWaveGenerationChanged();
     void wavePeakFractionChanged();
     void waveEndFractionChanged();

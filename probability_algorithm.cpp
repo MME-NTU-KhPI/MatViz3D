@@ -24,6 +24,13 @@ const std::array<std::array<int32_t, 3>, 26> PROBABILITY_OFFSETS = {{
     {1, 1, -1},   {1, 1, 0},   {1, 1, 1}
 }};
 
+using Clock = std::chrono::steady_clock;
+
+static double secondsBetween(Clock::time_point from, Clock::time_point to)
+{
+    return std::chrono::duration<double>(to - from).count();
+}
+
 // Deterministic 64-bit integer hash mapped to [0.0, 1.0)
 // Guarantees exact reproducibility independent of thread count and thread scheduling.
 static inline double hashDice(uint32_t seed, uint32_t step, int32_t x, int32_t y, int32_t z, int32_t offset_idx)
@@ -52,10 +59,6 @@ Probability_Algorithm::Probability_Algorithm(short int numCubes, int numColors)
 
 Probability_Algorithm::~Probability_Algorithm()
 {
-    if (m_claimGrid) {
-        Delete3D(m_claimGrid);
-        m_claimGrid = nullptr;
-    }
 }
 
 void Probability_Algorithm::setNumCubes(short int size)
@@ -289,18 +292,10 @@ void Probability_Algorithm::Initialization(bool isWaveGeneration)
     m_history.clear();
     IterationNumber = 0;
     m_coolingPool = 0.0;
+    m_frontOrdered = true;
     total_nucleated_so_far = static_cast<int>(seedPoints.size());
 
-    if (m_claimGrid) {
-        Delete3D(m_claimGrid);
-        m_claimGrid = nullptr;
-    }
-    m_claimGrid = Create3D<int32_t>(numCubes, numCubes, numCubes);
-#pragma omp parallel for collapse(3)
-    for (int i = 0; i < numCubes; ++i)
-        for (int j = 0; j < numCubes; ++j)
-            for (int k = 0; k < numCubes; ++k)
-                m_claimGrid[i][j][k] = 0;
+    m_claims.reset(numCubes, std::max(numColors, static_cast<int>(color)));
 
     const QString modeStr = Parameters::prob_matrix_mode.trimmed().toLower();
     if (modeStr == "surface flux" || modeStr == "surface" || modeStr == "surface_flux") {
@@ -342,6 +337,17 @@ unsigned int Probability_Algorithm::computeThermodynamicCap(unsigned int counter
     return cap;
 }
 
+void Probability_Algorithm::orderCells(std::vector<Coordinate>& cells)
+{
+    if (cells.size() > 1)
+        m_cost.sort_work += cells.size() * std::log2(static_cast<double>(cells.size()));
+    std::sort(cells.begin(), cells.end(), [](const Coordinate& a, const Coordinate& b) {
+        if (a.x != b.x) return a.x < b.x;
+        if (a.y != b.y) return a.y < b.y;
+        return a.z < b.z;
+    });
+}
+
 void Probability_Algorithm::partialShuffle(size_t active_size)
 {
     const size_t fs = grains.size();
@@ -366,6 +372,8 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
     active_size = std::min(active_size, frontier_size);
 
     const int nthreads = std::max(1, omp_get_max_threads());
+    const Clock::time_point start = Clock::now();
+    Clock::time_point claimed, applied, cleared;   // written by thread 0 after the barrier of each phase
 
     std::vector<std::vector<Coordinate>> threadNewGrains(nthreads);
     std::vector<std::vector<Coordinate>> threadActiveGrains(nthreads);
@@ -424,18 +432,13 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
                 if (roll >= prob)
                     continue;
 
-                // Deterministic lowest grain ID atomic resolution:
-                int32_t cur = m_claimGrid[nx][ny][nz];
-                while (cur == 0 || grain_id < cur)
-                {
-                    if (__sync_bool_compare_and_swap(&m_claimGrid[nx][ny][nz], cur, grain_id))
-                        break;
-                    cur = m_claimGrid[nx][ny][nz];
-                }
+                m_claims.claim(nx, ny, nz, m_claims.key(Parameters::seed, IterationNumber, x, y, z,
+                                                        static_cast<int32_t>(off_idx), grain_id));
             }
         }
 
 #pragma omp barrier
+        if (tid == 0) claimed = Clock::now();
 
         // Phase 2: Apply winning claims and assemble next active frontier
 #pragma omp for schedule(static)
@@ -469,7 +472,7 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
 
                 if (voxels[nx][ny][nz] == 0)
                 {
-                    const int32_t winning_grain = m_claimGrid[nx][ny][nz];
+                    const int32_t winning_grain = m_claims.winner(nx, ny, nz);
                     if (winning_grain == 0)
                     {
                         has_empty_neighbor = true;
@@ -490,6 +493,7 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
         }
 
 #pragma omp barrier
+        if (tid == 0) applied = Clock::now();
 
         // Phase 3: Reset claim grid for next step
 #pragma omp for schedule(static)
@@ -513,43 +517,62 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
                     ny >= 0 && ny < numCubes &&
                     nz >= 0 && nz < numCubes)
                 {
-                    m_claimGrid[nx][ny][nz] = 0;
+                    m_claims.clear(nx, ny, nz);
                 }
             }
         }
 
         threadCaptures[tid] = local_captures;
+        if (tid == 0) cleared = Clock::now();
     }
-
-    std::vector<Coordinate> nextGrains;
-    nextGrains.reserve(frontier_size * 2);
+    m_cost.claim_s = secondsBetween(start, claimed);
+    m_cost.apply_s = secondsBetween(claimed, applied);
+    m_cost.clear_s = secondsBetween(applied, cleared);
 
     unsigned int total_captured = 0;
+    size_t next_size = 0;
     for (int t = 0; t < nthreads; ++t) {
-        nextGrains.insert(nextGrains.end(),
-                          std::make_move_iterator(threadNewGrains[t].begin()),
-                          std::make_move_iterator(threadNewGrains[t].end()));
-        nextGrains.insert(nextGrains.end(),
-                          std::make_move_iterator(threadActiveGrains[t].begin()),
-                          std::make_move_iterator(threadActiveGrains[t].end()));
         total_captured += threadCaptures[t];
+        next_size += threadNewGrains[t].size() + threadActiveGrains[t].size();
     }
 
-    // Retain passive (unprocessed) frontier cells when cap was applied
-    for (size_t i = active_size; i < frontier_size; ++i) {
-        nextGrains.push_back(grains[i]);
+    // No cell can occur twice: a voxel is captured once (CAS) and an active cell is kept once.
+    std::vector<Coordinate> nextGrains;
+    nextGrains.reserve(next_size);
+    for (int t = 0; t < nthreads; ++t) {
+        nextGrains.insert(nextGrains.end(), threadNewGrains[t].begin(), threadNewGrains[t].end());
+        nextGrains.insert(nextGrains.end(), threadActiveGrains[t].begin(), threadActiveGrains[t].end());
     }
 
-    std::sort(nextGrains.begin(), nextGrains.end(), [](const Coordinate& a, const Coordinate& b) {
-        if (a.x != b.x) return a.x < b.x;
-        if (a.y != b.y) return a.y < b.y;
-        return a.z < b.z;
-    });
-    nextGrains.erase(std::unique(nextGrains.begin(), nextGrains.end(), [](const Coordinate& a, const Coordinate& b) {
-        return a.x == b.x && a.y == b.y && a.z == b.z;
-    }), nextGrains.end());
+    if (active_size == frontier_size)
+    {
+        // The whole front was active. Its order has no effect on the growth (hashDice depends
+        // on the cell, not on its position), so it is restored only when a subset is drawn.
+        grains = std::move(nextGrains);
+        m_frontOrdered = false;
+        m_cost.merge_s = secondsBetween(cleared, Clock::now());
+        return total_captured;
+    }
 
-    grains = std::move(nextGrains);
+    // Only a subset was active: the passive cells stay where they are, the rest goes into the
+    // places of the active ones. The cost is that of the active cells, not of the whole front.
+    const Clock::time_point sortStart = Clock::now();
+    orderCells(nextGrains);
+    m_cost.sort_s = secondsBetween(sortStart, Clock::now());
+    const size_t placed = std::min(active_size, nextGrains.size());
+    std::copy(nextGrains.begin(), nextGrains.begin() + placed, grains.begin());
+    if (nextGrains.size() > placed)
+    {
+        grains.insert(grains.end(), nextGrains.begin() + placed, nextGrains.end());
+    }
+    else
+    {
+        const size_t hole  = active_size - placed;
+        const size_t moved = std::min(hole, frontier_size - active_size);
+        std::copy(grains.end() - moved, grains.end(), grains.begin() + placed);
+        grains.resize(frontier_size - hole);
+    }
+    m_cost.merge_s = secondsBetween(cleared, Clock::now()) - m_cost.sort_s;
     return total_captured;
 }
 
@@ -570,6 +593,7 @@ void Probability_Algorithm::recordIteration(unsigned int counter_max,
     rec.active_size         = active_size;
     rec.nucleated_this_iter = nucleated_this_iter;
     rec.total_nucleated     = total_nucleated;
+    rec.cost                = m_cost;
     m_history.push_back(rec);
 }
 
@@ -641,7 +665,20 @@ void Probability_Algorithm::Next_Iteration()
         ? std::min(frontier_size, static_cast<size_t>(std::ceil(alpha * cap)))
         : frontier_size;
 
-    partialShuffle(active_size);
+    m_cost = GrowthStepCost{};
+    m_cost.front = frontier_size;
+    if (active_size < frontier_size)
+    {
+        const Clock::time_point start = Clock::now();
+        // The subset is drawn by position, so the order must not depend on the threads
+        if (!m_frontOrdered)
+        {
+            orderCells(grains);
+            m_frontOrdered = true;
+        }
+        partialShuffle(active_size);
+        m_cost.select_s = secondsBetween(start, Clock::now());
+    }
 
     const unsigned int captured = growFrontier(cap, active_size);
     filled_voxels += captured;
@@ -828,10 +865,7 @@ void Probability_Algorithm::CleanUp()
         writeHistoryToCSV(dir);
         writeProbabilitiesToCSV(dir);
     }
-    if (m_claimGrid) {
-        Delete3D(m_claimGrid);
-        m_claimGrid = nullptr;
-    }
+    m_claims.release();
     IterationNumber = 0;
     m_coolingPool = 0.0;
     m_history.clear();
@@ -946,6 +980,7 @@ static std::vector<ParamField> probabilitySchema()
         { "initial_nuclei_count","Initial nuclei",        ParamField::Int,    1, 1, 100000, {}, "main" },
         { "wave_peak_fraction",  "Nucl peak (solid frac)", ParamField::Double, 0.20, 0.01, 0.90, {}, "main" },
         { "wave_end_fraction",   "Nucl end (solid frac)",  ParamField::Double, 0.60, 0.05, 0.95, {}, "main" },
+        { "grain_smooth", "Boundary smoothing passes", ParamField::Int, 0, 0, Parameters::kMaxGrainSmooth, {}, "main" },
     };
 
     s.push_back(materialParamField());

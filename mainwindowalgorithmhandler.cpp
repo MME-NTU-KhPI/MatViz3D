@@ -1,6 +1,7 @@
 #include "mainwindowalgorithmhandler.h"
 #include "ansyswrapper.h"
 #include "algorithmfactory.h"
+#include "grainclean.hpp"
 #include "openglwidgetqml.h"
 #include "parameters.h"
 #include "texturelibrary.h"
@@ -9,11 +10,14 @@
 #include "stressanalysis_fft.h"
 #include "hdf5wrapper.h"
 #include <array>
+#include <algorithm>
+#include <chrono>
 #include <QApplication>
 #include <QMessageBox>
 #include <QDebug>
 #include <QFile>
 #include <QElapsedTimer>
+#include <omp.h>
 #include <cmath>
 
 MainWindowAlgorithmHandler::MainWindowAlgorithmHandler(QObject *parent) : QObject(parent) {}
@@ -111,6 +115,10 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     // The algorithm's own array becomes the grid, and updateScene() below lets the event
     // loop run while it is filled: nothing may free or replace the grid until it is done.
     Parameters::VoxelUse gridInUse;
+    // --np: the generators used the OpenMP default and ignored it. Parameters::num_threads is
+    // the number of physical cores when --np is absent.
+    if (Parameters::num_threads > 0)
+        omp_set_num_threads(Parameters::num_threads);
     if (!algorithm.Allocate_Memory()) {
         const QString why = QString::fromStdString(algorithm.allocationError());
         if (ogl)
@@ -249,9 +257,39 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     const double elapsedSec = std::chrono::duration<double>(end - start).count();
     qInfo().noquote() << QString("[%1] Structure generation completed in %2 s").arg(algorithmName).arg(elapsedSec, 0, 'f', 4);
 
+    cleanGrains(algorithm, algorithmName);
+
     updateScene();
     algorithm.CleanUp();
     return true;
+}
+
+void MainWindowAlgorithmHandler::cleanGrains(Parent_Algorithm& algorithm, const QString& algorithmName)
+{
+    const int passes = Parameters::instance()->getGrainSmooth();
+    if (passes <= 0) return;
+
+    // Only where ids are grains: in the other algorithms they are phases, pores or particles,
+    // and Voronoi boundaries are smooth already. The schema says which algorithms take part.
+    const std::vector<ParamField> schema = AlgorithmFactory::instance().schemaFor(algorithmName);
+    const bool supported = std::any_of(schema.begin(), schema.end(),
+                                       [](const ParamField& f) { return f.key == "grain_smooth"; });
+    if (!supported) {
+        qWarning().noquote() << "--grain_smooth is ignored for" << algorithmName;
+        return;
+    }
+
+    const auto start = std::chrono::steady_clock::now();
+    int32_t*** voxels = algorithm.getVoxels();
+    const int n = algorithm.getNumCubes();
+    const size_t before = grainclean::countGrains(voxels, n);
+    const size_t changed = grainclean::clean(voxels, n, algorithm.getFlags().isPeriodicStructure, passes);
+    const size_t after = grainclean::countGrains(voxels, n);
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    qInfo().noquote() << QString("[%1] Grain cleanup: %2 passes, %3 % of the voxels changed, grains %4 -> %5, %6 s")
+                             .arg(algorithmName).arg(passes)
+                             .arg(100.0 * double(changed) / (double(n) * n * n), 0, 'f', 3)
+                             .arg(before).arg(after).arg(seconds, 0, 'f', 3);
 }
 
 void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)

@@ -4,6 +4,8 @@
 #include "parameters.h"
 #include "test_polycrystall_seeding.h"
 #include "test_polycrystall_growth.h"
+#include "test_growth_conflicts.h"
+#include "test_grain_cleanup.h"
 #include "test_wave_nucleation.h"
 #include "test_texturemath.h"
 #include "test_hillcriterion.h"
@@ -58,6 +60,12 @@ int main(int argc, char *argv[])
 
     TestPolycrystallGrowth testGrowth;
     runSuite(&testGrowth, "TestPolycrystallGrowth");
+
+    TestGrowthConflicts testConflicts;
+    runSuite(&testConflicts, "TestGrowthConflicts");
+
+    TestGrainCleanup testCleanup;
+    runSuite(&testCleanup, "TestGrainCleanup");
 
     TestWaveNucleation testWave;
     runSuite(&testWave, "TestWaveNucleation");

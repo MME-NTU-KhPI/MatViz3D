@@ -1637,7 +1637,7 @@ bool ExportController::writeGeometryHDF5(const QString& path, int32_t*** voxels,
     hdf5.write(prefix, "cubeSize",  size);
     hdf5.write(prefix, "numPoints", Parameters::instance()->getPoints());
     hdf5.write(prefix, "seed",      int(Parameters::seed));
-    saveGeometryMetadataToHDF5(hdf5, prefix, QString(), size);
+    saveGeometryMetadataToHDF5(hdf5, prefix, QString(), size, voxels);
     if (!hdf5.flush()) {
         if (error) *error = QStringLiteral("writing ") + fileName + QStringLiteral(" failed (see the log)");
         return false;
@@ -1696,7 +1696,7 @@ void ExportController::exportToHDF5()
                 hdf5Wrapper.write(prefix, "local_cs", local_cs);
             }
         }
-        saveGeometryMetadataToHDF5(hdf5Wrapper, prefix, QString(), size);
+        saveGeometryMetadataToHDF5(hdf5Wrapper, prefix, QString(), size, grid->rows());
     }
 
     if (StressAnalysisController* sa = StressAnalysisController::getInstance()) {

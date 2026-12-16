@@ -467,6 +467,9 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
         "[Probability] Solid volume fraction where 100% of nuclei are placed in [0, 1] (default: 0.60).", "frac"));
     parser.addOption(QCommandLineOption("wave_coefficient",
         "[Probability] Rate coefficient for wave nucleation kinetics (default: 0.1).", "val"));
+    parser.addOption(QCommandLineOption("grain_smooth",
+        "[Probability, Polycrystall] Cleanup after growth: N majority passes (3x3x3) over the grain "
+        "boundaries, then only the largest connected part of every grain, 0 to 10 (default: 0 = off).", "N"));
 
     // ── Material & Crystallographic Texture ───────────────────────────────
     parser.addOption(QCommandLineOption("material",
@@ -768,6 +771,7 @@ void Commandline_Parser::printJsonHelp()
     addOpt("wave_peak_fraction", "Probability", "float", "frac", "0.20", "Solid volume fraction where nucleation rate peaks in [0, 1]");
     addOpt("wave_end_fraction", "Probability", "float", "frac", "0.60", "Solid volume fraction where 100% of nuclei are placed in [0, 1]");
     addOpt("wave_coefficient", "Probability", "float", "val", "0.1", "Rate coefficient for wave nucleation kinetics");
+    addOpt("grain_smooth", "Probability", "int", "N", "0", "Cleanup after growth (Probability, Polycrystall): N majority passes over the grain boundaries, then only the largest connected part of every grain; 0 to 10, 0 = off");
 
     // Material & Texture
     addOpt("material", "Material", "string", "name", "Cu", "Material from database supplying cubic constants and default lattice");
@@ -1272,6 +1276,16 @@ bool Commandline_Parser::applyParameter(const QString& key, const QString& value
         int v = 0;
         if (!parseInt(v)) return false;
         params->setInitialNucleiCount(v);
+        return true;
+    }
+
+    if (normKey == "grain_smooth") {
+        int v = 0;
+        if (!parseInt(v)) return false;
+        if (v < 0 || v > Parameters::kMaxGrainSmooth) {
+            return setErr(QString("expects an integer from 0 to %1; got %2").arg(Parameters::kMaxGrainSmooth).arg(v));
+        }
+        params->setGrainSmooth(v);
         return true;
     }
 
@@ -2161,6 +2175,7 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
     if (parser.isSet("wave_peak_fraction"))      if (!applyCliOption("wave_peak_fraction", parser.value("wave_peak_fraction"))) return false;
     if (parser.isSet("wave_end_fraction"))       if (!applyCliOption("wave_end_fraction", parser.value("wave_end_fraction"))) return false;
     if (parser.isSet("wave_coefficient"))        if (!applyCliOption("wave_coefficient", parser.value("wave_coefficient"))) return false;
+    if (parser.isSet("grain_smooth"))            if (!applyCliOption("grain_smooth", parser.value("grain_smooth"))) return false;
 
     if (parser.isSet("material"))                if (!applyCliOption("material", parser.value("material"))) return false;
     if (parser.isSet("lattice"))                 if (!applyCliOption("lattice", parser.value("lattice"))) return false;
