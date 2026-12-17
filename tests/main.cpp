@@ -6,6 +6,7 @@
 #include "test_polycrystall_growth.h"
 #include "test_growth_conflicts.h"
 #include "test_grain_cleanup.h"
+#include "test_grain_aspect.h"
 #include "test_wave_nucleation.h"
 #include "test_texturemath.h"
 #include "test_hillcriterion.h"
@@ -43,7 +44,10 @@ int main(int argc, char *argv[])
 
     int totalFailures = 0;
 
+    // MATVIZ_TEST_SUITE=<name>: run that suite only (QTest's own arguments then name its functions)
+    const QString onlySuite = qEnvironmentVariable("MATVIZ_TEST_SUITE");
     auto runSuite = [&](QObject* testObject, const char* name) {
+        if (!onlySuite.isEmpty() && onlySuite != QLatin1String(name)) return;
         std::cout << "\n=======================================================\n";
         std::cout << " Running Suite: " << name << "\n";
         std::cout << "=======================================================\n" << std::flush;
@@ -66,6 +70,9 @@ int main(int argc, char *argv[])
 
     TestGrainCleanup testCleanup;
     runSuite(&testCleanup, "TestGrainCleanup");
+
+    TestGrainAspect testAspect;
+    runSuite(&testAspect, "TestGrainAspect");
 
     TestWaveNucleation testWave;
     runSuite(&testWave, "TestWaveNucleation");

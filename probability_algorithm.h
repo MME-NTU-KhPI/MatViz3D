@@ -75,6 +75,14 @@ private:
     void rotatePoint(double& x, double& y, double& z);
     static double toRadians(double degrees);
     double probability[3][3][3]{{{0.0}}};
+    /// Kernels per grain id (Parameters::aspect_sigma > 0): m_kernel[id * 26 + offset index], ids below
+    /// m_kernelIds; empty (m_kernelIds 0) = `probability` for every grain.
+    std::vector<double> m_kernel;
+    int m_kernelIds = 0;
+    void volumeKernel(double a, double b, double c, double p, double out[26]);
+    void surfaceKernel(double a, double b, double c, double p, double out[26]);
+    void setTable(const double kernel[26]);
+    void buildGrainKernels(bool surface);
     ClaimGrid m_claims;
     double m_coolingPool = 0.0;
     bool m_frontOrdered = true;   // the order of `grains` does not depend on the threads

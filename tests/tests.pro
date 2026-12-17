@@ -121,6 +121,7 @@ SOURCES += \
     test_polycrystall_growth.cpp \
     test_growth_conflicts.cpp \
     test_grain_cleanup.cpp \
+    test_grain_aspect.cpp \
     test_wave_nucleation.cpp \
     test_texturemath.cpp \
     test_hillcriterion.cpp \
@@ -165,6 +166,7 @@ HEADERS += \
     test_polycrystall_growth.h \
     test_growth_conflicts.h \
     test_grain_cleanup.h \
+    test_grain_aspect.h \
     test_wave_nucleation.h \
     test_texturemath.h \
     test_hillcriterion.h \

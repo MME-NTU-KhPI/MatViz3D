@@ -74,6 +74,9 @@ float Parameters::wave_coefficient = 0.0f;
 float Parameters::wave_spread;
 int Parameters::initial_nuclei_count = 1;
 int Parameters::grain_smooth = 0;
+double Parameters::aspect_sigma = 0.0;
+double Parameters::aspect_kappa = 1.5;
+std::vector<float> Parameters::grain_aspect;
 bool Parameters::is_wave_generation = false;
 double Parameters::wave_peak_fraction = 0.20;
 double Parameters::wave_end_fraction = 0.60;
@@ -258,6 +261,9 @@ void Parameters::resetDefaults()
     wave_spread = 0.0f;
     initial_nuclei_count = 1;
     grain_smooth = 0;
+    aspect_sigma = 0.0;
+    aspect_kappa = 1.5;
+    grain_aspect.clear();
     is_wave_generation = false;
     wave_peak_fraction = 0.20;
     wave_end_fraction = 0.60;
@@ -1460,6 +1466,32 @@ void Parameters::setGrainSmooth(int value)
     if (grain_smooth != value) {
         grain_smooth = value;
         emit grainSmoothChanged();
+    }
+}
+
+void Parameters::setAspectSigma(double value)
+{
+    if (!(value >= 0.0 && value <= kMaxAspectSigma)) {
+        qWarning().noquote() << QString("[Parameters] aspect_sigma must be 0 to %1; got %2, kept %3")
+                                    .arg(kMaxAspectSigma).arg(value).arg(aspect_sigma);
+        return;
+    }
+    if (aspect_sigma != value) {
+        aspect_sigma = value;
+        emit aspectSigmaChanged();
+    }
+}
+
+void Parameters::setAspectKappa(double value)
+{
+    if (!(value >= 0.0 && value <= kMaxAspectKappa)) {
+        qWarning().noquote() << QString("[Parameters] aspect_kappa must be 0 to %1; got %2, kept %3")
+                                    .arg(kMaxAspectKappa).arg(value).arg(aspect_kappa);
+        return;
+    }
+    if (aspect_kappa != value) {
+        aspect_kappa = value;
+        emit aspectKappaChanged();
     }
 }
 

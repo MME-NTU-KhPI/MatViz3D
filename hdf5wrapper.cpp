@@ -1132,6 +1132,11 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     hdf5.write(geomGroup, "texture_scatter", float(p->getTextureScatter()));
     paramsObj["texture_scatter"] = p->getTextureScatter();
 
+    // Probability with a scatter of b: b_g / a of every grain id (index = id, entry 0 unused).
+    if (algo.compare("Probability", Qt::CaseInsensitive) == 0 && p->getAspectSigma() > 0.0
+        && !Parameters::grain_aspect.empty())
+        hdf5.write(geomGroup, "grain_aspect", Parameters::grain_aspect);
+
     // Lattice: what the density solve actually reached, next to the target
     // the schema loop wrote above, so a dataset can be filtered on both.
     if (algo.compare("Lattice", Qt::CaseInsensitive) == 0) {
@@ -1464,6 +1469,9 @@ bool applyGeometryMetadataToParameters(const GeomMetadata& meta)
 
     // A file written before the option existed holds a structure without cleanup.
     if (!meta.parameters.contains("grain_smooth")) p->setGrainSmooth(0);
+    // ... and one kernel for all grains.
+    if (!meta.parameters.contains("aspect_sigma")) p->setAspectSigma(0.0);
+    if (!meta.parameters.contains("aspect_kappa")) p->setAspectKappa(1.5);
 
     for (auto it = meta.parameters.begin(); it != meta.parameters.end(); ++it) {
         const QString& key = it.key();

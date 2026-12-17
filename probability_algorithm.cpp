@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QDebug>
 #include <algorithm>
+#include <map>
 
 const std::array<std::array<int32_t, 3>, 26> PROBABILITY_OFFSETS = {{
     {-1, -1, -1}, {-1, -1, 0}, {-1, -1, 1},
@@ -128,12 +129,8 @@ bool Probability_Algorithm::isPointIn(double x, double y, double z)
     }
 }
 
-void Probability_Algorithm::calculateVolumeProbabilities()
+void Probability_Algorithm::volumeKernel(double a, double b, double c, double p, double out[26])
 {
-    const double a = std::max(0.01f, Parameters::halfaxis_a);
-    const double b = std::max(0.01f, Parameters::halfaxis_b);
-    const double c = std::max(0.01f, Parameters::halfaxis_c);
-    const double p = std::max(0.1, Parameters::ellipse_order);
     const double gamma = 3.0;
 
     double raw_prob[26] = {0.0};
@@ -165,29 +162,13 @@ void Probability_Algorithm::calculateVolumeProbabilities()
 
     if (max_prob < 1e-30) max_prob = 1.0;
 
-    for (int i = 0; i < 3; ++i)
-        for (int j = 0; j < 3; ++j)
-            for (int k = 0; k < 3; ++k)
-                this->probability[i][j][k] = 0.0;
-
-    for (size_t o = 0; o < PROBABILITY_OFFSETS.size(); ++o) {
-        int i = 1 + PROBABILITY_OFFSETS[o][0];
-        int j = 1 + PROBABILITY_OFFSETS[o][1];
-        int k = 1 + PROBABILITY_OFFSETS[o][2];
-        double u_norm = raw_prob[o] / max_prob;
-        this->probability[i][j][k] = std::pow(u_norm, gamma);
-    }
-
-    this->probability[1][1][1] = 0.0;
+    for (size_t o = 0; o < PROBABILITY_OFFSETS.size(); ++o)
+        out[o] = std::pow(raw_prob[o] / max_prob, gamma);
 }
 
-void Probability_Algorithm::calculateSurfaceFluxProbabilities()
+void Probability_Algorithm::surfaceKernel(double a, double b, double c, double p, double out[26])
 {
     const uint64_t N_surface = 100000;
-    const double a = std::max(0.01f, Parameters::halfaxis_a);
-    const double b = std::max(0.01f, Parameters::halfaxis_b);
-    const double c = std::max(0.01f, Parameters::halfaxis_c);
-    const double p = std::max(0.1, Parameters::ellipse_order);
     const double gamma = 3.0;
 
     double sum_proj_t[26] = {0.0};
@@ -257,20 +238,128 @@ void Probability_Algorithm::calculateSurfaceFluxProbabilities()
 
     if (max_prob < 1e-30) max_prob = 1.0;
 
+    for (size_t o = 0; o < 26; ++o)
+        out[o] = std::pow(raw_prob[o] / max_prob, gamma);
+}
+
+void Probability_Algorithm::setTable(const double kernel[26])
+{
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j)
             for (int k = 0; k < 3; ++k)
                 this->probability[i][j][k] = 0.0;
 
-    for (size_t o = 0; o < 26; ++o) {
-        int i = 1 + PROBABILITY_OFFSETS[o][0];
-        int j = 1 + PROBABILITY_OFFSETS[o][1];
-        int k = 1 + PROBABILITY_OFFSETS[o][2];
-        double u_norm = raw_prob[o] / max_prob;
-        this->probability[i][j][k] = std::pow(u_norm, gamma);
-    }
+    for (size_t o = 0; o < PROBABILITY_OFFSETS.size(); ++o)
+        this->probability[1 + PROBABILITY_OFFSETS[o][0]][1 + PROBABILITY_OFFSETS[o][1]][1 + PROBABILITY_OFFSETS[o][2]] = kernel[o];
 
     this->probability[1][1][1] = 0.0;
+}
+
+void Probability_Algorithm::calculateVolumeProbabilities()
+{
+    double kernel[26];
+    volumeKernel(std::max(0.01f, Parameters::halfaxis_a), std::max(0.01f, Parameters::halfaxis_b),
+                 std::max(0.01f, Parameters::halfaxis_c), std::max(0.1, Parameters::ellipse_order), kernel);
+    setTable(kernel);
+}
+
+void Probability_Algorithm::calculateSurfaceFluxProbabilities()
+{
+    double kernel[26];
+    surfaceKernel(std::max(0.01f, Parameters::halfaxis_a), std::max(0.01f, Parameters::halfaxis_b),
+                  std::max(0.01f, Parameters::halfaxis_c), std::max(0.1, Parameters::ellipse_order), kernel);
+    setTable(kernel);
+}
+
+// Standard normal number of a grain id: independent of the order the grains appear in and of the
+// threads. Box-Muller on two splitmix64 draws (not std::normal_distribution, which differs between
+// standard libraries).
+static double grainNormal(uint32_t seed, int32_t id)
+{
+    auto mix = [](uint64_t h) {
+        h += 0x9e3779b97f4a7c15ULL;
+        h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        h = (h ^ (h >> 27)) * 0x94d049bb133111ebULL;
+        return h ^ (h >> 31);
+    };
+    const uint64_t h1 = mix((static_cast<uint64_t>(seed) << 32) ^ static_cast<uint32_t>(id) ^ 0xa5b35705ULL);
+    const uint64_t h2 = mix(h1 ^ 0x3c6ef372fe94f82bULL);
+    const double u1 = ((h1 >> 11) + 0.5) * (1.0 / 9007199254740992.0);   // (0, 1)
+    const double u2 = (h2 >> 11) * (1.0 / 9007199254740992.0);           // [0, 1)
+    return std::sqrt(-2.0 * std::log(u1)) * std::cos(2.0 * M_PI * u2);
+}
+
+void Probability_Algorithm::buildGrainKernels(bool surface)
+{
+    m_kernel.clear();
+    m_kernelIds = 0;
+    Parameters::grain_aspect.clear();
+    const double sigma = Parameters::aspect_sigma;
+    if (!(sigma > 0.0)) return;   // one kernel for all grains: the table above, as before
+
+    const double a = std::max(0.01f, Parameters::halfaxis_a);
+    const double b = std::max(0.01f, Parameters::halfaxis_b);
+    const double c = std::max(0.01f, Parameters::halfaxis_c);
+    const double p = std::max(0.1, Parameters::ellipse_order);
+    const double kappa = Parameters::aspect_kappa;
+    const bool byVolume = kappa > 0.0;
+
+    // z is rounded to steps of 1/16: every level is computed once (Surface Flux samples 1e5 rays).
+    constexpr int kLevelsPerUnit = 16;
+    constexpr double kClip = 2.5;
+    m_kernelIds = std::max(numColors, static_cast<int>(color)) + 1;
+    m_kernel.assign(static_cast<size_t>(m_kernelIds) * 26, 0.0);
+    Parameters::grain_aspect.assign(m_kernelIds, 0.0f);
+
+    std::map<int, std::array<double, 27>> levels;   // 26 probabilities and their sum
+    auto levelKernel = [&](int level) -> const std::array<double, 27>& {
+        auto it = levels.find(level);
+        if (it != levels.end()) return it->second;
+        std::array<double, 27> k{};
+        const double bg = b * std::exp(sigma * level / kLevelsPerUnit);
+        if (surface) surfaceKernel(a, bg, c, p, k.data());
+        else         volumeKernel(a, bg, c, p, k.data());
+        k[26] = 0.0;
+        for (int o = 0; o < 26; ++o) k[26] += k[o];
+        return levels.emplace(level, k).first->second;
+    };
+
+    const double refSum = levelKernel(0)[26];
+    std::vector<double> scale(m_kernelIds, 1.0);
+    double maxScale = 1.0;
+    double sumLn = 0.0, sumLn2 = 0.0;
+    for (int id = 1; id < m_kernelIds; ++id) {
+        const double z = std::clamp(grainNormal(Parameters::seed, id), -kClip, kClip);
+        const int level = static_cast<int>(std::lround(z * kLevelsPerUnit));
+        const std::array<double, 27>& k = levelKernel(level);
+        std::copy(k.begin(), k.begin() + 26, m_kernel.begin() + static_cast<size_t>(id) * 26);
+        const double ln = sigma * level / kLevelsPerUnit;
+        Parameters::grain_aspect[id] = static_cast<float>(b * std::exp(ln) / a);
+        sumLn += ln; sumLn2 += ln * ln;
+        if (byVolume && k[26] > 1e-30) {
+            scale[id] = std::pow(refSum / k[26], kappa);
+            maxScale = std::max(maxScale, scale[id]);
+        }
+    }
+    // kappa > 0: kernel_g *= (S / S_g)^kappa. A kernel cannot have a probability above 1, so all are
+    // divided by the largest factor: the shapes and the rates relative to each other stay, the growth
+    // takes that many times more steps. kappa = 1 (equal sums) still leaves elongated grains smaller:
+    // a needle's sum saturates at its two probabilities 1, while its volume keeps falling.
+    if (byVolume)
+        for (int id = 1; id < m_kernelIds; ++id)
+            for (int o = 0; o < 26; ++o)
+                m_kernel[static_cast<size_t>(id) * 26 + o] *= scale[id] / maxScale;
+
+    const int n = m_kernelIds - 1;
+    const double mean = n > 0 ? sumLn / n : 0.0;
+    const double sd = n > 1 ? std::sqrt(std::max(0.0, (sumLn2 - n * mean * mean) / (n - 1))) : 0.0;
+    qDebug().noquote()
+        << QString("[Probability] b per grain: sigma %1, %2 grains, %3 kernel levels, ln(b_g/b) mean %4 sd %5, "
+                   "kappa %6%7")
+               .arg(sigma, 0, 'g', 3).arg(n).arg(levels.size())
+               .arg(mean, 0, 'f', 3).arg(sd, 0, 'f', 3)
+               .arg(kappa, 0, 'g', 3)
+               .arg(byVolume ? QString(", all kernels / %1").arg(maxScale, 0, 'f', 2) : QString());
 }
 
 void Probability_Algorithm::processProbabilities(ProbabilityMode mode)
@@ -304,6 +393,7 @@ void Probability_Algorithm::Initialization(bool isWaveGeneration)
         processProbabilities(ProbabilityMode::VolumeSampling);
     }
     printProbabilityKernel();
+    buildGrainKernels(modeStr == "surface flux" || modeStr == "surface" || modeStr == "surface_flux");
 
     qDebug().noquote()
         << QString("[Probability] %1^3 grid (%2 voxels), %3 initial seeds (target: %4), matrix: '%5', preset: '%6' (a=%7, b=%8, c=%9, order=%10, St=%11)%12%13")
@@ -422,8 +512,9 @@ unsigned int Probability_Algorithm::growFrontier(unsigned int maxCaptures, size_
                 if (voxels[nx][ny][nz] != 0)
                     continue;
 
-                const double prob =
-                    probability[1 + offset[0]][1 + offset[1]][1 + offset[2]];
+                const double prob = (grain_id > 0 && grain_id < m_kernelIds)
+                    ? m_kernel[static_cast<size_t>(grain_id) * 26 + off_idx]
+                    : probability[1 + offset[0]][1 + offset[1]][1 + offset[2]];
 
                 if (prob < 1e-12)
                     continue;
@@ -980,6 +1071,8 @@ static std::vector<ParamField> probabilitySchema()
         { "initial_nuclei_count","Initial nuclei",        ParamField::Int,    1, 1, 100000, {}, "main" },
         { "wave_peak_fraction",  "Nucl peak (solid frac)", ParamField::Double, 0.20, 0.01, 0.90, {}, "main" },
         { "wave_end_fraction",   "Nucl end (solid frac)",  ParamField::Double, 0.60, 0.05, 0.95, {}, "main" },
+        { "aspect_sigma", "Scatter of b between grains (sigma of ln)", ParamField::Double, 0.0, 0.0, Parameters::kMaxAspectSigma, {}, "main" },
+        { "aspect_kappa", "Volume coupling of the b scatter (kappa)", ParamField::Double, 1.5, 0.0, Parameters::kMaxAspectKappa, {}, "main" },
         { "grain_smooth", "Boundary smoothing passes", ParamField::Int, 0, 0, Parameters::kMaxGrainSmooth, {}, "main" },
     };
 

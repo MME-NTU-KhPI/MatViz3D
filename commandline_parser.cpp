@@ -470,6 +470,13 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
     parser.addOption(QCommandLineOption("grain_smooth",
         "[Probability, Polycrystall] Cleanup after growth: N majority passes (3x3x3) over the grain "
         "boundaries, then only the largest connected part of every grain, 0 to 10 (default: 0 = off).", "N"));
+    parser.addOption(QCommandLineOption("aspect_sigma",
+        "[Probability] Scatter of the half-axis b between grains: b_g = b * exp(sigma * z_g), z_g standard "
+        "normal per grain id (clipped to +-2.5), 0 to 1.5 (default: 0 = one kernel for all grains).", "sigma"));
+    parser.addOption(QCommandLineOption("aspect_kappa",
+        "[Probability] With --aspect_sigma: kernel of a grain scaled by (S / S_g)^kappa, S_g the sum of its "
+        "probabilities, S that of the shared kernel; 0 = each to its own maximum (elongated grains grow smaller), "
+        "1.5 = volume about independent of b_g for b/a 1.3..2, 0 to 4 (default: 1.5).", "kappa"));
 
     // ── Material & Crystallographic Texture ───────────────────────────────
     parser.addOption(QCommandLineOption("material",
@@ -771,6 +778,8 @@ void Commandline_Parser::printJsonHelp()
     addOpt("wave_peak_fraction", "Probability", "float", "frac", "0.20", "Solid volume fraction where nucleation rate peaks in [0, 1]");
     addOpt("wave_end_fraction", "Probability", "float", "frac", "0.60", "Solid volume fraction where 100% of nuclei are placed in [0, 1]");
     addOpt("wave_coefficient", "Probability", "float", "val", "0.1", "Rate coefficient for wave nucleation kinetics");
+    addOpt("aspect_sigma", "Probability", "float", "sigma", "0", "Scatter of the half-axis b between grains: b_g = b * exp(sigma * z_g), z_g ~ N(0,1) per grain id, clipped to +-2.5; 0 = one kernel for all grains");
+    addOpt("aspect_kappa", "Probability", "float", "kappa", "1.5", "With aspect_sigma: kernel of a grain scaled by (S / S_g)^kappa (S_g sum of its probabilities); 0 = each to its own maximum, 1.5 = volume about independent of b_g for b/a 1.3..2");
     addOpt("grain_smooth", "Probability", "int", "N", "0", "Cleanup after growth (Probability, Polycrystall): N majority passes over the grain boundaries, then only the largest connected part of every grain; 0 to 10, 0 = off");
 
     // Material & Texture
@@ -1286,6 +1295,25 @@ bool Commandline_Parser::applyParameter(const QString& key, const QString& value
             return setErr(QString("expects an integer from 0 to %1; got %2").arg(Parameters::kMaxGrainSmooth).arg(v));
         }
         params->setGrainSmooth(v);
+        return true;
+    }
+
+    if (normKey == "aspect_sigma") {
+        float v = 0.0f;
+        if (!parseFloat(v)) return false;
+        if (!(v >= 0.0f && v <= Parameters::kMaxAspectSigma)) {
+            return setErr(QString("expects a number from 0 to %1; got %2").arg(Parameters::kMaxAspectSigma).arg(v));
+        }
+        params->setAspectSigma(v);
+        return true;
+    }
+    if (normKey == "aspect_kappa") {
+        float v = 0.0f;
+        if (!parseFloat(v)) return false;
+        if (!(v >= 0.0f && v <= Parameters::kMaxAspectKappa)) {
+            return setErr(QString("expects a number from 0 to %1; got %2").arg(Parameters::kMaxAspectKappa).arg(v));
+        }
+        params->setAspectKappa(v);
         return true;
     }
 
@@ -2176,6 +2204,8 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
     if (parser.isSet("wave_end_fraction"))       if (!applyCliOption("wave_end_fraction", parser.value("wave_end_fraction"))) return false;
     if (parser.isSet("wave_coefficient"))        if (!applyCliOption("wave_coefficient", parser.value("wave_coefficient"))) return false;
     if (parser.isSet("grain_smooth"))            if (!applyCliOption("grain_smooth", parser.value("grain_smooth"))) return false;
+    if (parser.isSet("aspect_sigma"))            if (!applyCliOption("aspect_sigma", parser.value("aspect_sigma"))) return false;
+    if (parser.isSet("aspect_kappa"))            if (!applyCliOption("aspect_kappa", parser.value("aspect_kappa"))) return false;
 
     if (parser.isSet("material"))                if (!applyCliOption("material", parser.value("material"))) return false;
     if (parser.isSet("lattice"))                 if (!applyCliOption("lattice", parser.value("lattice"))) return false;
