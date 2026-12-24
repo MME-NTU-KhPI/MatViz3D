@@ -415,6 +415,10 @@ void StressAnalysisController::runSingleShot(const QString& solver, const QVaria
         setError(tr("No structure generated — press START first"));
         return;
     }
+    if (const QString why = Parameters::femConnectivityError(); !why.isEmpty()) {
+        setError(why);
+        return;
+    }
     if (isAnsys(solver)) {
         QString why;
         if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
@@ -535,6 +539,10 @@ void StressAnalysisController::runDataset(const QString& solver)
         setError(tr("No structure generated — press START first"));
         return;
     }
+    if (const QString why = Parameters::femConnectivityError(); !why.isEmpty()) {
+        setError(why);
+        return;
+    }
     if (isAnsys(solver)) {
         QString why;
         if (!ansysWrapper::locateAnsys(nullptr, nullptr, &why)) {   // no ANSYS: refuse before the worker starts
@@ -617,6 +625,10 @@ void StressAnalysisController::runStiffnessMatrix(const QString& solver)
     const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
     if (!grid) {
         setError(tr("No structure generated — press START first"));
+        return;
+    }
+    if (const QString why = Parameters::femConnectivityError(); !why.isEmpty()) {
+        setError(why);
         return;
     }
     if (isAnsys(solver)) {
@@ -803,6 +815,8 @@ bool StressAnalysisController::loadFromHDF5(const QString& filePath)
                 }
             }
             wr->createResultNodesHash();
+            if (lsm.getFemConnectivity() == QLatin1String("face"))
+                wr->restoreFaceMesh(lsm.getVoxelPtr(), lsm.getCubeSize());
             m_lastResult.ansysField = wr;
         }
 

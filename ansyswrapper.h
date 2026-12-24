@@ -6,6 +6,9 @@
 #include <QHash>
 #include <vector>
 #include <array>
+#include <functional>
+#include <QTextStream>
+#include "fe_connectivity.hpp"
 #include "texturelibrary.h"
 
 enum tensor_components{ID,X,Y,Z,UX,UY,UZ,SX,SY,SZ,SXY,SYZ,SXZ,EpsX,EpsY,EpsZ,EpsXY,EpsYZ,EpsXZ, USUM, SEQV, EpsEQV, SCHMID_FACTOR, YIELD_STATUS};
@@ -84,7 +87,18 @@ protected:
 
     QHash<int, int> m_node_weights;
 
+    // FemConnectivity::Shared: one node per coordinate. Empty for Face, whose nodes are in
+    // m_faceMesh because several of them may share a coordinate.
     QHash <n3d::node3d, int> nodes;
+    FemConnectivity m_connectivity = FemConnectivity::Shared;
+    feconn::FaceMesh m_faceMesh;
+    std::vector<int> m_rowOfNode;     // Face: line of loadstep_results by 0-based node id, -1 = none
+
+    void applyFacePeriodicBC(QTextStream& apdl, const std::function<std::array<double, 3>(double, double, double)>& jump,
+                             const std::function<void(int, int, const std::array<double, 3>&)>& coupleNode);
+    void writeWeakSprings(QTextStream& apdl, int nearId, const double nearPos[3], int groundId);
+    void finishPeriodicBC(QTextStream& apdl, bool solveNow);
+    void indexResultRows();
     TextureLibrary m_texture;
     bool m_useCustomTexture = false;
     bool   m_weakSpringDone = false;  // weak springs already written for this mesh
@@ -111,6 +125,16 @@ public:
     void setSeed(unsigned int seed);
     void createResultNodesHash();
     void setResultNodes(const QHash<n3d::node3d, int>& nodes) { result_nodes = nodes; }
+
+    /// Which voxel contacts share nodes; set before createFEfromArray8Node(). The caller
+    /// decides from the algorithm (Parameters::resolveFemConnectivity), never this class.
+    void setFemConnectivity(FemConnectivity c) { m_connectivity = c; }
+    FemConnectivity femConnectivity() const { return m_connectivity; }
+    const feconn::FaceMesh& faceMesh() const { return m_faceMesh; }
+    /// Results of a Face mesh read back from a file: renumber its nodes from the voxels
+    /// stored with them. false (and the lookup by coordinate stays) when loadstep_results
+    /// does not fit that mesh. Call after loadstep_results is set.
+    bool restoreFaceMesh(int32_t*** voxels, int n);
 
     std::vector<int> ansys_to_voxel_map;
     double m_solid_fraction = 1.0; // solid phase fraction (based on voxels)
@@ -262,6 +286,12 @@ public:
     float scaleValue01(float val, int component);
     float getValByCoord(float x, float y, float z, int component);
     float getValByCoord(n3d::node3d &key, int component);
+    /// Value at corner (cx, cy, cz), each 0 or 1, of voxel (x, y, z). With shared nodes this
+    /// is getValByCoord(); with split nodes it reads the voxel's own node.
+    float getValAtCorner(int x, int y, int z, int cx, int cy, int cz, int component);
+    /// Voxel whose stress describes line `row` of loadstep_results: the one with the node at
+    /// its low corner, else (split nodes) an element that has the node. Clamped to the cube.
+    std::array<int, 3> voxelOfRow(size_t row, int n) const;
 
     void setTextureMode(TextureLibrary::Mode m) { m_texture.setMode(m); m_useCustomTexture = false; }
     void setTextureComponents(const std::vector<TextureLibrary::Component>& c) { m_texture.setComponents(c); m_useCustomTexture = true; }

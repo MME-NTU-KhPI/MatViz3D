@@ -29,6 +29,7 @@
 #include "test_param_panel.h"
 #include "test_ansys_locate.h"
 #include "test_ansys_mesh.h"
+#include "test_fem_connectivity.h"
 #include "test_hdf5_geometry.h"
 #include "test_numeric_locale.h"
 #include "test_material_db.h"
@@ -136,6 +137,9 @@ int main(int argc, char *argv[])
 
     TestAnsysMesh testAnsysMesh;
     runSuite(&testAnsysMesh, "TestAnsysMesh");
+
+    TestFemConnectivity testFemConnectivity;
+    runSuite(&testFemConnectivity, "TestFemConnectivity");
 
     TestHdf5Geometry testHdf5Geometry;
     runSuite(&testHdf5Geometry, "TestHdf5Geometry");

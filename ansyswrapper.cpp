@@ -588,7 +588,32 @@ void ansysWrapper::createFEfromArray8Node(int32_t*** voxels, short int numCubes,
     QHash<int, n3d::node3d> reverse_nodes;
     reverse_nodes.reserve(approx_num_nodes);
 
+    const bool faceNodes = m_connectivity == FemConnectivity::Face;
+    m_faceMesh = {};
+    if (faceNodes) {
+        m_faceMesh = feconn::buildFaceMesh(voxels, numCubes);
+        elements = QVector<int>(m_faceMesh.elementNodes.begin(), m_faceMesh.elementNodes.end());
+        for (size_t id = 0; id < m_faceMesh.nodePos.size(); ++id) {
+            const feconn::Pos& p = m_faceMesh.nodePos[id];
+            reverse_nodes.insert(int(id), n3d::node3d{ { float(p[0]), float(p[1]), float(p[2]) } });
+        }
+        for (size_t v : m_faceMesh.voxelOfElement) {
+            const feconn::Pos p = m_faceMesh.voxelPos(v);
+            ansys_to_voxel_map.push_back((p[2] * numCubes + p[1]) * numCubes + p[0]);
+        }
+        const QString report = QString("%1 part(s), %2 % of the solid outside the largest, which crosses the cube in "
+                                       "%3 direction(s)")
+                                   .arg(m_faceMesh.parts)
+                                   .arg(100.0 * m_faceMesh.outsideFraction(), 0, 'f', 4)
+                                   .arg(m_faceMesh.wrapRank);
+        qInfo().noquote() << "[FE mesh] nodes shared through common faces only:" << report;
+        if (m_faceMesh.parts > 1 || m_faceMesh.wrapRank < 2)
+            qWarning().noquote() << "[FE mesh] the solid is not held in place:" << report
+                                 << "- free parts or a free rotation can make the stiffness matrix singular";
+    }
+
     qDebug() << "Creating nodes for 8-node elements";
+    if (!faceNodes)
     for (int i = 0; i < numCubes; i++)
     {
         for (int j = 0; j < numCubes; j++)
@@ -651,17 +676,21 @@ void ansysWrapper::createFEfromArray8Node(int32_t*** voxels, short int numCubes,
     // Write nodes
     apdl << "NBLOCK,3,,13" << Qt::endl;
     apdl << "(1i9,3e20.9e3)" << Qt::endl;
-    for (auto ni = nodes.constBegin(); ni != nodes.constEnd(); ni++)
+    auto writeNode = [&apdl](int id, const n3d::node3d& at)
     {
         apdl.setFieldWidth(9);
-        apdl << ni.value() + 1;
+        apdl << id + 1;
         apdl.setFieldWidth(20);
-        apdl << QString::number(ni.key().data[0], 'E', 9)
-             << QString::number(ni.key().data[1], 'E', 9)
-             << QString::number(ni.key().data[2], 'E', 9);
+        apdl << QString::number(at.data[0], 'E', 9)
+             << QString::number(at.data[1], 'E', 9)
+             << QString::number(at.data[2], 'E', 9);
         apdl.setFieldWidth(0);
         apdl << Qt::endl;
-    }
+    };
+    for (auto ni = nodes.constBegin(); ni != nodes.constEnd(); ni++)
+        writeNode(ni.value(), ni.key());
+    for (int id = 0; id < int(m_faceMesh.nodePos.size()); ++id)
+        writeNode(id, reverse_nodes.value(id));
     apdl << -1 << Qt::endl;
 
     // Write element type
@@ -720,7 +749,7 @@ void ansysWrapper::createFEfromArray8Node(int32_t*** voxels, short int numCubes,
     apdl << "CSYS, 0" << Qt::endl;
 
     QString FEM_info = "FE Model info:\n\t nodes:%1\n\t elements:%2";
-    qInfo().noquote() << FEM_info.arg(nodes.size()).arg(elements.size() / 8);
+    qInfo().noquote() << FEM_info.arg(reverse_nodes.size()).arg(elements.size() / 8);
 }
 
 int ansysWrapper::createLocalCS(bool /*is_random_orientation*/, double x, double y, double z)
@@ -958,19 +987,25 @@ void ansysWrapper::applyComplexLoads(double x1, double y1, double z1,
 
     apdl << "!-----Apply BC for 3D case -------" << Qt::endl;
     apdl <<"/NOPR" << Qt::endl;
-    for (auto ni = nodes.begin(); ni!=nodes.end(); ni++)
+    auto prescribe = [&](const n3d::node3d& at, int id)
     {
-        bool is_on_face = ansysWrapper::IsFaceNode(ni.key(), x1, y1, z1, x2, y2, z2);
-        int node_id = ni.value() + 1;
+        bool is_on_face = ansysWrapper::IsFaceNode(at, x1, y1, z1, x2, y2, z2);
+        int node_id = id + 1;
 
         if (is_on_face)
         {
-            displacement = EstimateDisplacement(ni.key(), x1, y1, z1, eps_x, eps_y, eps_z, eps_xy, eps_xz, eps_yz);
+            displacement = EstimateDisplacement(at, x1, y1, z1, eps_x, eps_y, eps_z, eps_xy, eps_xz, eps_yz);
             apdl << "D, "<< node_id <<", UX, " << displacement[0] << Qt::endl;
             apdl << "D, "<< node_id <<", UY, " << displacement[1] << Qt::endl;
             apdl << "D, "<< node_id <<", UZ, " << displacement[2] << Qt::endl;
         }
 
+    };
+    for (auto ni = nodes.constBegin(); ni != nodes.constEnd(); ni++)
+        prescribe(ni.key(), ni.value());
+    for (size_t id = 0; id < m_faceMesh.nodePos.size(); ++id) {
+        const feconn::Pos& p = m_faceMesh.nodePos[id];
+        prescribe(n3d::node3d{ { float(p[0]), float(p[1]), float(p[2]) } }, int(id));
     }
     apdl <<"/GOPR" << Qt::endl;
     apdl << "!-----END Apply BC for 3D case -------" << Qt::endl;
@@ -1034,6 +1069,12 @@ void ansysWrapper::applyPeriodicBC(double x1, double y1, double z1,
         apdl << "CE," << ++eqn << "," << -d[2] << "," << slave_id << ",UZ,1," << master_id << ",UZ,-1" << Qt::endl;
     };
 
+    if (m_connectivity == FemConnectivity::Face) {
+        applyFacePeriodicBC(apdl, jump, coupleNode);
+        finishPeriodicBC(apdl, solveNow);
+        return;
+    }
+
     // ── Corners: pin the reference corner (x1,y1,z1) to remove rigid-body
     //    translation; prescribe the other 7 directly since their offset from
     //    the reference corner is known exactly (no need for CE there). ──
@@ -1075,23 +1116,8 @@ void ansysWrapper::applyPeriodicBC(double x1, double y1, double z1,
         }
         const int groundId = nodes.size() + 1;  // first free node number
 
-        if (!m_weakSpringDone) {               // model edits: once per mesh
-            const double kWeak = 1e-6 * (m_maxC11 > 0 ? m_maxC11 : 1e11);
-            apdl << "N," << groundId << "," << nearPos[0] << "," << nearPos[1] << "," << nearPos[2] << Qt::endl;
-            for (int dir = 1; dir <= 3; ++dir) {   // ET/REAL 2,3,4 = UX,UY,UZ springs
-                const int et = dir + 1;
-                apdl << "ET," << et << ",COMBIN14" << Qt::endl;
-                apdl << "KEYOPT," << et << ",2," << dir << Qt::endl;  // 1-D spring along UX/UY/UZ
-                apdl << "R," << et << "," << kWeak << Qt::endl;
-                apdl << "TYPE," << et << Qt::endl << "REAL," << et << Qt::endl;
-                apdl << "E," << nearId << "," << groundId << Qt::endl;  // auto element number
-            }
-            apdl << "TYPE,1" << Qt::endl << "REAL,1" << Qt::endl;
-            m_weakSpringDone = true;
-            qDebug() << "[applyPeriodicBC] Reference corner in a pore: weak springs (k =" << kWeak
-                     << ") from node" << nearId << "at" << nearPos[0] << nearPos[1] << nearPos[2]
-                     << "to ground node" << groundId;
-        }
+        if (!m_weakSpringDone)                 // model edits: once per mesh
+            writeWeakSprings(apdl, nearId, nearPos, groundId);
 
         // Ground follows the affine field u = eps . (x - x1): re-applied every
         // load case, because clearBC() (LSCLEAR,ALL) deletes all constraints.
@@ -1200,6 +1226,81 @@ void ansysWrapper::applyPeriodicBC(double x1, double y1, double z1,
              << " | faces: slave(CE) =" << nFaceSlave << " free(master) =" << nFaceFree << " missing =" << nFaceMissing
              << " | CE equations written =" << eqn;
 
+    finishPeriodicBC(apdl, solveNow);
+}
+
+// Three COMBIN14 springs (one per direction) between a node and a ground node at the same
+// place, 1e-6 of the largest C11 each. Model edits, so written once per mesh.
+void ansysWrapper::writeWeakSprings(QTextStream& apdl, int nearId, const double nearPos[3], int groundId)
+{
+    const double kWeak = 1e-6 * (m_maxC11 > 0 ? m_maxC11 : 1e11);
+    apdl << "N," << groundId << "," << nearPos[0] << "," << nearPos[1] << "," << nearPos[2] << Qt::endl;
+    for (int dir = 1; dir <= 3; ++dir) {   // ET/REAL 2,3,4 = UX,UY,UZ springs
+        const int et = dir + 1;
+        apdl << "ET," << et << ",COMBIN14" << Qt::endl;
+        apdl << "KEYOPT," << et << ",2," << dir << Qt::endl;  // 1-D spring along UX/UY/UZ
+        apdl << "R," << et << "," << kWeak << Qt::endl;
+        apdl << "TYPE," << et << Qt::endl << "REAL," << et << Qt::endl;
+        apdl << "E," << nearId << "," << groundId << Qt::endl;  // auto element number
+    }
+    apdl << "TYPE,1" << Qt::endl << "REAL,1" << Qt::endl;
+    m_weakSpringDone = true;
+    qDebug() << "[applyPeriodicBC] Reference corner in a pore: weak springs (k =" << kWeak
+             << ") from node" << nearId << "at" << nearPos[0] << nearPos[1] << nearPos[2]
+             << "to ground node" << groundId;
+}
+
+// Periodic conditions of a mesh with split nodes (FemConnectivity::Face). A group of voxels
+// joined through faces at a boundary grid point has one node per place where the cube repeats
+// that point; the copies are tied to the first of them, a star without chains or repeats.
+// Groups that meet only along an edge or at a corner stay independent, also across the
+// boundary. Exactly one copy is prescribed, u = eps . x, to stop the rigid translation: the
+// other copies of its group follow through their equations, and no slave carries a D.
+void ansysWrapper::applyFacePeriodicBC(QTextStream& apdl,
+                                       const std::function<std::array<double, 3>(double, double, double)>& jump,
+                                       const std::function<void(int, int, const std::array<double, 3>&)>& coupleNode)
+{
+    const feconn::FaceMesh& mesh = m_faceMesh;
+    if (mesh.nodePos.empty()) {
+        qWarning() << "[applyPeriodicBC] Mesh has no nodes -- skipping periodic BC.";
+        return;
+    }
+    auto prescribe = [&](int id, const feconn::Pos& p) {
+        const auto u = jump(p[0], p[1], p[2]);
+        apdl << "D," << id << ",UX," << u[0] << Qt::endl;
+        apdl << "D," << id << ",UY," << u[1] << Qt::endl;
+        apdl << "D," << id << ",UZ," << u[2] << Qt::endl;
+    };
+
+    const std::vector<feconn::BoundaryGroup> groups = feconn::boundaryGroups(mesh);
+    if (const feconn::BoundaryGroup* anchor = feconn::cornerAnchor(mesh, groups)) {
+        prescribe(anchor->nodes.front() + 1, mesh.nodePos[size_t(anchor->nodes.front())]);
+    } else {
+        // The main part does not reach the corner in any of its 8 copies: weak springs, as
+        // for shared nodes, but on the main part rather than on whatever is nearest.
+        const int near = feconn::nearestMainNode(mesh);
+        const feconn::Pos& p = mesh.nodePos[size_t(near)];
+        const int groundId = int(mesh.nodePos.size()) + 1;
+        const double at[3] = { double(p[0]), double(p[1]), double(p[2]) };
+        if (!m_weakSpringDone) writeWeakSprings(apdl, near + 1, at, groundId);
+        prescribe(groundId, p);
+    }
+
+    int ties = 0;
+    for (const feconn::BoundaryGroup& g : groups) {
+        const int master = g.nodes.front();
+        const feconn::Pos& m = mesh.nodePos[size_t(master)];
+        for (size_t c = 1; c < g.nodes.size(); ++c, ++ties) {
+            const feconn::Pos& s = mesh.nodePos[size_t(g.nodes[c])];
+            coupleNode(g.nodes[c] + 1, master + 1, jump(m[0] - s[0], m[1] - s[1], m[2] - s[2]));
+        }
+    }
+    qDebug() << "[applyPeriodicBC] split nodes: total =" << mesh.nodePos.size() << " boundary groups =" << groups.size()
+             << " tied copies =" << ties << " springs =" << m_weakSpringDone;
+}
+
+void ansysWrapper::finishPeriodicBC(QTextStream& apdl, bool solveNow)
+{
     apdl << "/GOPR" << Qt::endl;
     apdl << "!-----END periodic BC -------" << Qt::endl;
     apdl << "NSEL,S, , ,all" << Qt::endl;
@@ -1906,6 +2007,7 @@ bool ansysWrapper::load_loadstep(int num)
         int line_id = i;
         this->result_nodes.insert(key, line_id);
     }
+    indexResultRows();
 
     if (total_weight <= 0.0)
     {
@@ -2057,6 +2159,65 @@ void ansysWrapper::createResultNodesHash()
         key.data[2] = this->loadstep_results[i][Z];
         this->result_nodes.insert(key, static_cast<int>(i));
     }
+}
+
+void ansysWrapper::indexResultRows()
+{
+    m_rowOfNode.clear();
+    if (m_connectivity != FemConnectivity::Face) return;
+    m_rowOfNode.assign(m_faceMesh.nodePos.size(), -1);
+    for (size_t i = 0; i < loadstep_results.size(); ++i) {
+        const int node = int(loadstep_results[i][ID]) - 1;
+        if (node >= 0 && node < int(m_rowOfNode.size())) m_rowOfNode[size_t(node)] = int(i);
+    }
+}
+
+bool ansysWrapper::restoreFaceMesh(int32_t*** voxels, int n)
+{
+    feconn::FaceMesh mesh = feconn::buildFaceMesh(voxels, n);
+    bool fits = !mesh.nodePos.empty() && !loadstep_results.empty();
+    for (size_t i = 0; fits && i < loadstep_results.size(); ++i) {
+        const auto& row = loadstep_results[i];
+        const int node = row.size() > size_t(Z) ? int(row[ID]) - 1 : -1;
+        if (node == int(mesh.nodePos.size())) continue;   // ground node of the weak springs
+        fits = node >= 0 && node < int(mesh.nodePos.size())
+               && row[X] == float(mesh.nodePos[size_t(node)][0])
+               && row[Y] == float(mesh.nodePos[size_t(node)][1])
+               && row[Z] == float(mesh.nodePos[size_t(node)][2]);
+    }
+    if (!fits) {
+        qWarning() << "The stored nodal results do not match the mesh rebuilt from the voxels ("
+                   << loadstep_results.size() << "rows," << mesh.nodePos.size()
+                   << "nodes): values are looked up by coordinate";
+        return false;
+    }
+    m_connectivity = FemConnectivity::Face;
+    m_faceMesh = std::move(mesh);
+    indexResultRows();
+    return true;
+}
+
+float ansysWrapper::getValAtCorner(int x, int y, int z, int cx, int cy, int cz, int component)
+{
+    if (m_connectivity != FemConnectivity::Face)
+        return getValByCoord(float(x + cx), float(y + cy), float(z + cz), component);
+    const int node = m_faceMesh.nodeAt(x, y, z, cx, cy, cz);
+    if (node < 0 || node >= int(m_rowOfNode.size()) || m_rowOfNode[size_t(node)] < 0) return 0.0f;
+    const auto& row = loadstep_results[size_t(m_rowOfNode[size_t(node)])];
+    return component >= 0 && component < int(row.size()) ? row[size_t(component)] : 0.0f;
+}
+
+std::array<int, 3> ansysWrapper::voxelOfRow(size_t row, int n) const
+{
+    const auto& r = loadstep_results[row];
+    const std::array<int, 3> v = { std::clamp(int(r[X]), 0, n - 1), std::clamp(int(r[Y]), 0, n - 1),
+                                   std::clamp(int(r[Z]), 0, n - 1) };
+    if (m_connectivity != FemConnectivity::Face) return v;
+    const int node = int(r[ID]) - 1;
+    if (node < 0 || node >= int(m_faceMesh.elementOfNode.size())
+        || m_faceMesh.nodeAt(v[0], v[1], v[2], 0, 0, 0) == node)
+        return v;
+    return m_faceMesh.voxelPos(m_faceMesh.voxelOfElement[size_t(m_faceMesh.elementOfNode[size_t(node)])]);
 }
 
 ansysWrapper::ElasticProperties ansysWrapper::calculateElasticProperties()

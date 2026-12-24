@@ -262,19 +262,19 @@ buildSnapshotFromAnsys(ansysWrapper& wr, int numCubes, int32_t*** voxels, int co
                 double accS[6] = {0}, accE[6] = {0}, accU[3] = {0}, accScalar = 0.0;
 
                 for (int l = 0; l < 8; ++l) {
-                    n3d::node3d key;
-                    key.data[0] = kNodeOffsets[l][0] + k;
-                    key.data[1] = kNodeOffsets[l][1] + i;
-                    key.data[2] = kNodeOffsets[l][2] + j;
+                    auto nodeValue = [&](int c) {
+                        return wr.getValAtCorner(k, i, j, int(kNodeOffsets[l][0]), int(kNodeOffsets[l][1]),
+                                                 int(kNodeOffsets[l][2]), c);
+                    };
 
                     for (int t = 0; t < 6; ++t) {
-                        accS[t] += wr.getValByCoord(key, sIdx[t]);
-                        accE[t] += wr.getValByCoord(key, eIdx[t]);
+                        accS[t] += nodeValue(sIdx[t]);
+                        accE[t] += nodeValue(eIdx[t]);
                     }
-                    accU[0] += wr.getValByCoord(key, UX);
-                    accU[1] += wr.getValByCoord(key, UY);
-                    accU[2] += wr.getValByCoord(key, UZ);
-                    if (wantScalar) accScalar += wr.getValByCoord(key, component);
+                    accU[0] += nodeValue(UX);
+                    accU[1] += nodeValue(UY);
+                    accU[2] += nodeValue(UZ);
+                    if (wantScalar) accScalar += nodeValue(component);
                 }
 
                 for (int t = 0; t < 6; ++t) s->stress[idx][t] = static_cast<float>(accS[t] / 8.0);

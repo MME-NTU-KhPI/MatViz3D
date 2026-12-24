@@ -101,6 +101,13 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
 GeomMetadata readGeometryMetadataFromHDF5(HDF5Wrapper& hdf5, const std::string& prefix);
 bool applyGeometryMetadataToParameters(const GeomMetadata& meta);
 
+/// geometry/fem_connectivity: which contacts shared nodes in an ANSYS solve of a DLCA
+/// structure ("face" | "shared"). An empty mode writes nothing, so the files of every
+/// other algorithm keep their layout. Call after saveGeometryMetadataToHDF5().
+void writeFemConnectivity(HDF5Wrapper& hdf5, const std::string& prefix, const QString& mode);
+/// Empty when the file does not say (nodes shared by coordinate).
+QString readFemConnectivity(HDF5Wrapper& hdf5, const std::string& prefix);
+
 // S_matrix / C_matrix carry a "shear_basis" attribute. Current files are
 // "engineering" (gamma = 2*eps, C44 = G); files written before it was added
 // have no attribute and hold the TENSOR shear basis.

@@ -1762,7 +1762,7 @@ void ExportController::openHDF5()
     int32_t*** vox = lsm.getVoxelPtr();
 
     std::string why;
-    std::shared_ptr<const VoxelGrid> grid = (cubeSize > 0 && vox) ? VoxelGrid::copyOf(vox, cubeSize, &why) : nullptr;
+    const std::shared_ptr<VoxelGrid> grid = (cubeSize > 0 && vox) ? VoxelGrid::copyOf(vox, cubeSize, &why) : nullptr;
     if (cubeSize > 0 && vox && !grid) {
         emit exportFailed(tr("Cannot show the structure: ") + QString::fromStdString(why));
         return;
@@ -1774,6 +1774,11 @@ void ExportController::openHDF5()
         Parameters::filename = fileName;
         Parameters::percolation_rank6 = -1;
 
+        {
+            HDF5Wrapper hdf5(fileName.toStdString(), /*readOnly=*/true);
+            const std::string set = "/" + std::to_string(lsm.getCurrentGeomSetNum());
+            grid->setAlgorithm(Parameters::openedGridAlgorithm(*grid, readGeometryMetadataFromHDF5(hdf5, set).algorithm));
+        }
         Parameters::setGrid(grid);
 
         if (OpenGLWidgetQML* ogl = OpenGLWidgetQML::getInstance()) {

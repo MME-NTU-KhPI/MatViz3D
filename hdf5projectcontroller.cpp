@@ -314,7 +314,7 @@ void Hdf5ProjectController::pushTo3DView()
         int32_t*** vox = lsm.getVoxelPtr();
         if (!vox) return;
         std::string why;
-        std::shared_ptr<const VoxelGrid> grid = VoxelGrid::copyOf(vox, m_cubeSize, &why);
+        const std::shared_ptr<VoxelGrid> grid = VoxelGrid::copyOf(vox, m_cubeSize, &why);
         if (!grid) {
             qWarning().noquote() << "[HDF5] cannot show the cell:" << QString::fromStdString(why);
             return;
@@ -328,6 +328,7 @@ void Hdf5ProjectController::pushTo3DView()
         Parameters::publishCellMaterial(m_geomParams, m_geomMeta.algorithm);
         Parameters::percolation_rank6 = -1;
 
+        grid->setAlgorithm(Parameters::openedGridAlgorithm(*grid, m_geomMeta.algorithm));
         Parameters::setGrid(grid);
 
         ogl->setNumColors(m_numPoints);
@@ -394,6 +395,8 @@ void Hdf5ProjectController::pushTo3DView()
                 wr->eps_as_loading = {eps_load};
             }
             wr->createResultNodesHash();
+            if (lsm.getFemConnectivity() == QLatin1String("face"))
+                wr->restoreFaceMesh(lsm.getVoxelPtr(), lsm.getCubeSize());
             populateAnsysWrapperSchmidAndYield(*wr, m_cubeSize, lsm.getVoxelPtr(), m_yieldParams);
 
             double charDisp = 1e-12;

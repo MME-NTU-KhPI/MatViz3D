@@ -12,6 +12,7 @@
 #include "printability.h"
 #include "mycelium.h"
 #include "voxelgrid.h"
+#include "fe_connectivity.hpp"
 #include <memory>
 
 class Parameters : public QObject
@@ -722,6 +723,7 @@ public:
     static QString local_criterion;   // "auto" | "schmid" | "vonmises"
     static QString hill_space;        // "auto" | "deviatoric5d" | "full6d"
     static double  yield_stress;      // Pa, von Mises threshold
+    static QString fem_connectivity;  // "auto" | "shared" | "face": which contacts share ANSYS nodes
     static double  yield_percentile;  // (0,1], or 0 = "auto" (per algorithm)
     static float halfaxis_a;
     static float halfaxis_b;
@@ -820,6 +822,27 @@ public:
      *        isAuto reports whether the value came from the auto table.
      */
     static double resolveYieldPercentile(const QString& algorithm, double percentile, bool* isAuto = nullptr);
+
+    /// The algorithm of the structure the program works on (VoxelGrid::algorithm()), not
+    /// of the panel; empty = unknown or no structure. Main thread only, like grid().
+    static QString structureAlgorithm();
+    static bool isDlca(const QString& algorithm);
+    /**
+     * @brief Resolve fem_connectivity for a structure made by `algorithm`.
+     *
+     * auto: face for DLCA, whose particles stick through faces only, shared for every
+     * other algorithm and for an unknown one. shared: any algorithm. face: DLCA only;
+     * for anything else *error is set and Shared is returned.
+     */
+    static FemConnectivity resolveFemConnectivity(const QString& algorithm, const QString& setting,
+                                                  QString* error = nullptr);
+    /// Why a solve of the current structure must be refused (face asked for a structure
+    /// that is not DLCA); empty = it may start.
+    static QString femConnectivityError();
+    /// Algorithm name for voxels read from a file that names `nameInFile`. The file written
+    /// after a solve is read back at once: the same voxels keep the name they have, because a
+    /// file cannot name a Neural cell (it holds the panel's algorithm).
+    static std::string openedGridAlgorithm(const VoxelGrid& opened, const QString& nameInFile);
 
 signals:
     void sizeChanged();

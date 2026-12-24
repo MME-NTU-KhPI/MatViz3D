@@ -222,6 +222,7 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
     }
     // The new cube becomes the program's grid now, as before; the previous one is
     // freed once nothing holds it (the 3D view lets go in updateScene() below).
+    algorithm.grid()->setAlgorithm(algorithmName.trimmed().toStdString());
     Parameters::setGrid(algorithm.grid());
 
     // Drop any phase table a previous run published. Only a multi-phase
@@ -446,6 +447,11 @@ bool MainWindowAlgorithmHandler::runStressCalculation()
     const QString solver    = p->getStressSolver();
     const bool    fft       = solver.compare("fft", Qt::CaseInsensitive) == 0;
     const double* eps       = p->getStressEps();
+
+    if (const QString why = Parameters::femConnectivityError(); !why.isEmpty()) {
+        qCritical().noquote() << "Stress solve refused:" << why;
+        return false;
+    }
 
     if (!fft) {
         QString why;

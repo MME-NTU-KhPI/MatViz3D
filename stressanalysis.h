@@ -11,10 +11,18 @@ class StressAnalysis
 public:
     // Takes the material snapshot (BUG-016): build it on the thread that owns
     // Parameters, then solve on any.
-    StressAnalysis() : material(SolverMaterialInputs::fromParameters()) {}
+    StressAnalysis();
 
     // Material, texture and phases as they were when this object was made.
     SolverMaterialInputs material;
+
+    // Which voxel contacts share FE nodes, decided from the algorithm that made the current
+    // structure (Parameters::resolveFemConnectivity) when this object was made. femRecord is
+    // what a result file gets: the mode for a DLCA structure, empty for any other.
+    // femError: the setting does not suit the structure, every solve refuses.
+    FemConnectivity femConnectivity = FemConnectivity::Shared;
+    QString femRecord;
+    QString femError;
 
     void estimateStressWithANSYS(short int numCubes, int numPoints, int32_t ***voxels);
 

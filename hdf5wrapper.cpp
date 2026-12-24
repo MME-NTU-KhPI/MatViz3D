@@ -148,6 +148,7 @@ QString saveStiffnessMatrixToHDF5(const QString& filename,
             }
         }
         saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size(), grid->rows());
+        writeFemConnectivity(hdf5, prefix, r.femConnectivity);
     }
 
     std::vector<std::vector<float>> mat_S(6, std::vector<float>(6));
@@ -273,6 +274,7 @@ QString saveSingleShotResultToHDF5(const QString& filename,
             }
         }
         saveGeometryMetadataToHDF5(hdf5, prefix, solver, grid->size(), grid->rows());
+        writeFemConnectivity(hdf5, prefix, r.femConnectivity);
     }
 
     const int total_columns = EpsEQV + 1; // 22
@@ -1047,7 +1049,15 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
     Parameters* p = Parameters::instance();
     if (!p) return;
 
+    // The algorithm that made the voxels, not the one the panel shows now: the file is read
+    // back after a solve in the GUI, and its name decides how ANSYS nodes are shared. The
+    // panel's name stays for an unknown structure and for a Neural cell, which no reader
+    // of the name knows (the cell's material and "Load into generator" depend on it).
     QString algo = p->getAlgorithm();
+    if (const std::shared_ptr<const VoxelGrid> grid = Parameters::grid();
+        grid && (!voxels || voxels == grid->rows()) && !grid->algorithm().empty()
+        && grid->algorithm() != VoxelGrid::kNeural)
+        algo = QString::fromStdString(grid->algorithm());
     if (algo.isEmpty()) algo = QStringLiteral("Voronoi");
     // The edge of the cube written next to this metadata, not the Size field.
     const int cubeSize = cubeSizeIn > 0 ? cubeSizeIn : p->getSize();
@@ -1371,6 +1381,18 @@ void saveGeometryMetadataToHDF5(HDF5Wrapper& hdf5, const std::string& prefix, co
         hdf5.writeIntAttribute(prefix, "geometry", "percolation_rank6", Parameters::percolation_rank6);
 
     qDebug() << "[HDF5] Saved geometry metadata for algorithm" << algo << "to" << geomGroup.c_str();
+}
+
+void writeFemConnectivity(HDF5Wrapper& hdf5, const std::string& prefix, const QString& mode)
+{
+    if (!mode.isEmpty()) hdf5.write(prefix + "/geometry", "fem_connectivity", mode);
+}
+
+QString readFemConnectivity(HDF5Wrapper& hdf5, const std::string& prefix)
+{
+    if (!hdf5.datasetExists(prefix, "geometry") || !hdf5.datasetExists(prefix + "/geometry", "fem_connectivity"))
+        return {};
+    return hdf5.readQString(prefix + "/geometry", "fem_connectivity");
 }
 
 GeomMetadata readGeometryMetadataFromHDF5(HDF5Wrapper& hdf5, const std::string& prefix)

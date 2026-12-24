@@ -45,6 +45,9 @@ public:
     const std::vector<float>& getLoadStepResultsMin() const { return loadstepResultsMin; }
     const std::vector<float>& getEpsAsLoading() const { return eps_as_loading; }
     bool hasLoadStepData() const { return !loadstepResults.empty(); }
+    /// geometry/fem_connectivity of the current set: "face" = its ANSYS nodes are split at
+    /// weak contacts; empty when the file does not say.
+    const QString& getFemConnectivity() const { return m_femConnectivity; }
     bool hasVoxels() const { return voxels != nullptr && cubeSize > 0; }
 
 private:
@@ -67,6 +70,7 @@ protected:
 
     bool m_isValid = false;
     QString m_filePath;
+    QString m_femConnectivity;
 
     int current_geom_set_num = 0;
     int current_sub_set_num = 0;

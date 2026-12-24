@@ -335,6 +335,7 @@ void NeuralGeneratorController::generate(const QVariantMap& condition)
         }
         r.grid = VoxelGrid::create(n);
         if (!r.grid) return r;
+        r.grid->setAlgorithm(VoxelGrid::kNeural);
         for (size_t v = 0; v < r.grid->voxelCount(); ++v)
             r.grid->data()[v] = solid[v];
         r.print = checkPrintability(r.grid->rows(), n, thresholds);

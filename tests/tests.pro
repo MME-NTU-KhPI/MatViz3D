@@ -115,7 +115,8 @@ HEADERS += \
     ../lowdiscrepancy.hpp \
     ../claimgrid.hpp \
     ../grainclean.hpp \
-    ../periodic_wrap.hpp
+    ../periodic_wrap.hpp \
+    ../fe_connectivity.hpp
 
 # Test sources
 SOURCES += \
@@ -160,6 +161,8 @@ SOURCES += \
     test_param_panel.cpp \
     test_ansys_locate.cpp \
     test_ansys_mesh.cpp \
+    test_fem_connectivity.cpp \
+    shared_mesh_reference.cpp \
     test_hdf5_geometry.cpp \
     test_numeric_locale.cpp \
     test_material_db.cpp \
@@ -194,6 +197,8 @@ HEADERS += \
     test_cellstiffness.h \
     ../cellstiffness.h \
     test_requestcheck.h \
+    test_fem_connectivity.h \
+    shared_mesh_reference.h \
     ../requestcheck.h \
     ../cellstiffness_gpu.h \
     ../fft_gpu_solver.h \

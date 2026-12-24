@@ -117,7 +117,7 @@ SOURCES += \
 HEADERS += \
     ../commandline_parser.h ../consolelogger.h ../cpuinfo.hpp ../dbmanager.h ../exportcontroller.h \
     ../fft_homog.hpp ../fft_solver_session.hpp ../grain_analyzer.h ../hdf5wrapper.h ../hillcriterion.h \
-    ../algorithmfactory.h ../algorithmplugin.h ../ansyswrapper.h ../composite.h ../dlca.h \
+    ../algorithmfactory.h ../algorithmplugin.h ../ansyswrapper.h ../fe_connectivity.hpp ../composite.h ../dlca.h \
     ../legendview.h ../logo_printer.h \
     ../loadstepmanager.h ../mainwindowalgorithmhandler.h ../mainwindowwrapper.h \
     ../materialdatabaseviewwrapper.h ../matviz_homog.hpp ../openglwidgetqml.h \

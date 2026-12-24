@@ -1513,20 +1513,19 @@ void OpenGLWidgetQML::calculateScene()
                 {
                     for (int l = 0; l < 8; l++)
                     {
-                        n3d::node3d key;
-                        key.data[0] = node_coordinates[l][0] + k;
-                        key.data[1] = node_coordinates[l][1] + i;
-                        key.data[2] = node_coordinates[l][2] + j;
-
-                        float val = ansysField->getValByCoord(key, fieldComponent);
+                        auto nodeValue = [&](int component) {
+                            return ansysField->getValAtCorner(k, i, j, int(node_coordinates[l][0]), int(node_coordinates[l][1]),
+                                                              int(node_coordinates[l][2]), component);
+                        };
+                        float val = nodeValue(fieldComponent);
                         float val01 = std::min(1.0f, std::max(0.0f, ansysField->scaleValue01(val, fieldComponent)));
                         node_colors[l] = this->scalarToColor(val01, fieldCmap);
 
                         if (showDeformed)
                         {
-                            const float ux = ansysField->getValByCoord(key, UX);
-                            const float uy = ansysField->getValByCoord(key, UY);
-                            const float uz = ansysField->getValByCoord(key, UZ);
+                            const float ux = nodeValue(UX);
+                            const float uy = nodeValue(UY);
+                            const float uz = nodeValue(UZ);
                             node_disp[l] = {ux * deformedScale, uy * deformedScale, uz * deformedScale};
                         }
                     }

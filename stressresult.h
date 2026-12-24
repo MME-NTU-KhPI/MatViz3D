@@ -141,6 +141,8 @@ struct StiffnessMatrixResult
 
     std::vector<LoadStepData> load_steps;
     std::vector<std::vector<float>> local_cs;
+
+    QString femConnectivity;   // ANSYS on a DLCA structure: "face" | "shared"; empty otherwise, not written
 };
 
 // Persist a stiffness-matrix result into a fresh auto-incremented /<n>/ group
@@ -182,6 +184,8 @@ struct SingleShotResult
     // solver wasn't used or the solve failed.
     std::shared_ptr<ansysWrapper>           ansysField;
     std::shared_ptr<FieldVisualizationData> fftField;
+
+    QString femConnectivity;   // see StiffnessMatrixResult
 };
 
 // Von Mises stress from pipeline stress [sx,sy,sz,sxy,syz,sxz].
@@ -394,11 +398,8 @@ inline void populateAnsysWrapperSchmidAndYield(
         const int ix = idx % N;
         if (voxels[ix][iy][iz] <= 0) continue;
 
-        n3d::node3d key{ { float(ix), float(iy), float(iz) } };
-        denseStress[static_cast<std::size_t>(idx)] = {
-            wr.getValByCoord(key, SX),  wr.getValByCoord(key, SY),  wr.getValByCoord(key, SZ),
-            wr.getValByCoord(key, SXY), wr.getValByCoord(key, SYZ), wr.getValByCoord(key, SXZ)
-        };
+        auto low = [&](int c) { return wr.getValAtCorner(ix, iy, iz, 0, 0, 0, c); };
+        denseStress[static_cast<std::size_t>(idx)] = { low(SX), low(SY), low(SZ), low(SXY), low(SYZ), low(SXZ) };
     }
 
     std::vector<float> schmid1D, yield1D;
@@ -417,10 +418,8 @@ inline void populateAnsysWrapperSchmidAndYield(
     for (int r = 0; r < nRows; ++r) {
         auto& row = wr.loadstep_results[r];
         if (row.size() <= YIELD_STATUS) row.resize(YIELD_STATUS + 1, 0.0f);
-        const int ix = std::clamp(static_cast<int>(row[X]), 0, N - 1);
-        const int iy = std::clamp(static_cast<int>(row[Y]), 0, N - 1);
-        const int iz = std::clamp(static_cast<int>(row[Z]), 0, N - 1);
-        const int denseIdx = (iz * N + iy) * N + ix;
+        const std::array<int, 3> v = wr.voxelOfRow(static_cast<std::size_t>(r), N);
+        const int denseIdx = (v[2] * N + v[1]) * N + v[0];
 
         row[SCHMID_FACTOR] = schmid1D[static_cast<std::size_t>(denseIdx)];
         row[YIELD_STATUS]  = yield1D[static_cast<std::size_t>(denseIdx)];

@@ -6,6 +6,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 /// A cube of n^3 grain ids (0 = void), stored flat: voxel (x, y, z) is
@@ -65,6 +66,16 @@ public:
         return e * e * e * sizeof(int32_t);
     }
 
+    /// The algorithm that made these voxels, as the factory was asked for it; empty =
+    /// unknown. Set before the grid is published (Parameters::setGrid() takes a const
+    /// grid), so it always describes the voxels it comes with, whatever the panel shows.
+    const std::string& algorithm() const { return m_algorithm; }
+    void setAlgorithm(std::string name) { m_algorithm = std::move(name); }
+    /// algorithm() of a cell made by the Neural tab: known, and none of the factory's.
+    static constexpr const char* kNeural = "Neural";
+
+    bool sameVoxels(const VoxelGrid& other) const { return m_n == other.m_n && m_data == other.m_data; }
+
     int size() const { return m_n; }
     std::size_t voxelCount() const { return m_data.size(); }
 
@@ -101,6 +112,7 @@ private:
     }
 
     int m_n = 0;
+    std::string m_algorithm;
     std::vector<int32_t>   m_data;
     std::vector<int32_t*>  m_rows;     ///< n^2 pointers to the z-rows
     std::vector<int32_t**> m_planes;   ///< n pointers into m_rows

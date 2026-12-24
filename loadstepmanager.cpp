@@ -228,6 +228,8 @@ bool LoadStepManager::LoadGeomSet(int geom_set_num, HDF5Wrapper& hdf5)
     std::string geom_sub = set_prefix + "/geometry";
     const bool has_geom_sub = hdf5.datasetExists(set_prefix, "geometry");
 
+    m_femConnectivity = readFemConnectivity(hdf5, set_prefix);
+
     // Read cubeSize and numPoints from prefix or geometry subgroup
     if (hdf5.datasetExists(set_prefix, "cubeSize")) {
         this->cubeSize = hdf5.readInt(set_prefix, "cubeSize");

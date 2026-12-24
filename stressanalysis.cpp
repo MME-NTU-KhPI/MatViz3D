@@ -99,6 +99,21 @@ static void applyGrainMaterials(ansysWrapper& wr, const GrainMaterials& gm,
     wr.setGrainMaterials(grainMat);
 }
 
+StressAnalysis::StressAnalysis() : material(SolverMaterialInputs::fromParameters())
+{
+    const QString algorithm = Parameters::structureAlgorithm();
+    femConnectivity = Parameters::resolveFemConnectivity(algorithm, Parameters::fem_connectivity, &femError);
+    const QString mode = femConnectivity == FemConnectivity::Face ? QStringLiteral("face") : QStringLiteral("shared");
+    if (Parameters::isDlca(algorithm)) {
+        femRecord = mode;
+        qInfo().noquote() << QString("[StressAnalysis] FE nodes of the DLCA structure: %1 (fem_connectivity = %2)")
+                                 .arg(mode, Parameters::fem_connectivity);
+    } else if (algorithm.isEmpty()) {
+        qWarning() << "[StressAnalysis] the algorithm of this structure is unknown: FE nodes are shared at faces, "
+                      "edges and vertices; a DLCA structure would need them split";
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  Main method: three-phase stress estimation via ANSYS
 //
@@ -113,6 +128,11 @@ void StressAnalysis::estimateStressWithANSYS(short int numCubes, int numPoints, 
     qDebug() << "[StressAnalysis]   numCubes  =" << numCubes;
     qDebug() << "[StressAnalysis]   numPoints =" << numPoints;
     qDebug() << "[StressAnalysis] ████████████████████████████████████████████████\n";
+
+    if (!femError.isEmpty()) {
+        qCritical().noquote() << "[StressAnalysis] x Solve refused:" << femError;
+        return;
+    }
 
     const auto N = numCubes;
     // strain_val / num_samples are member fields (editable from the UI).
@@ -209,6 +229,7 @@ void StressAnalysis::estimateStressWithANSYS(short int numCubes, int numPoints, 
     wr->setElemByNum(185);
 
     qDebug() << "[StressAnalysis] Building FE mesh (8-node hexahedra, SOLID185)...";
+    wr->setFemConnectivity(femConnectivity);
     wr->createFEfromArray8Node(voxels, N, numPoints, true, gm.orientation);
 
     qDebug() << "[StressAnalysis] Applying" << (int)load_cases.size() << "load cases...";
@@ -271,6 +292,7 @@ void StressAnalysis::estimateStressWithANSYS(short int numCubes, int numPoints, 
         hdf5.write(prefix, "num_calib",   num_calib);
         hdf5.write(prefix, "strain_val",  float(strain_val));
         saveGeometryMetadataToHDF5(hdf5, prefix, QStringLiteral("ansys"), N, voxels);
+        writeFemConnectivity(hdf5, prefix, femRecord);
 
         qDebug() << "[StressAnalysis] Writing per-step results ("
                  << (int)wr->eps_as_loading.size() << "steps)...";
@@ -380,6 +402,7 @@ bool StressAnalysis::computeElasticProperties(short int numCubes, int numPoints,
         sharedGrainMaterialsFor(numCubes, voxels, material, "StressAnalysis::computeElasticProperties");
     applyGrainMaterials(temp_wr, gm, material, "StressAnalysis::computeElasticProperties");
     temp_wr.setElemByNum(185);
+    temp_wr.setFemConnectivity(femConnectivity);
     temp_wr.createFEfromArray8Node(voxels, numCubes, numPoints, true, gm.orientation);
 
     // Canonical loads: one unit strain component at a time
@@ -458,6 +481,11 @@ StiffnessMatrixResult StressAnalysis::computeStiffnessMatrix(short int numCubes,
 {
     StiffnessMatrixResult r;
     r.isFFT = false;
+    r.femConnectivity = femRecord;
+    if (!femError.isEmpty()) {
+        r.errorMessage = femError;
+        return r;
+    }
 
     ansysWrapper::ElasticProperties props;
     if (!computeElasticProperties(numCubes, numPoints, voxels, strain_val, props)) {
@@ -516,6 +544,7 @@ bool StressAnalysis::calibrateHillMatrix(short int numCubes, int numPoints, int3
         sharedGrainMaterialsFor(numCubes, voxels, material, "StressAnalysis::calibrateHillMatrix");
     applyGrainMaterials(temp_wr, gm, material, "StressAnalysis::calibrateHillMatrix");
     temp_wr.setElemByNum(185);
+    temp_wr.setFemConnectivity(femConnectivity);
     temp_wr.createFEfromArray8Node(voxels, numCubes, numPoints, true, gm.orientation);
 
     // num_calib is a member field (editable from the UI).
@@ -613,6 +642,11 @@ SingleShotResult StressAnalysis::solveSingleLoadCase(short int numCubes, int num
                                                       int32_t ***voxels, const double eps[6])
 {
     SingleShotResult out;
+    out.femConnectivity = femRecord;
+    if (!femError.isEmpty()) {
+        out.errorMessage = femError;
+        return out;
+    }
 
     qDebug() << "\n[StressAnalysis::solveSingleLoadCase] ────────────────────────────────";
     qDebug() << "[StressAnalysis::solveSingleLoadCase]   eps =" << eps[0] << eps[1] << eps[2]
@@ -637,6 +671,7 @@ SingleShotResult StressAnalysis::solveSingleLoadCase(short int numCubes, int num
     temp_wr->setElemByNum(185);
 
     const std::vector<std::array<double,3>>& sharedOrient = gm.orientation;
+    temp_wr->setFemConnectivity(femConnectivity);
     temp_wr->createFEfromArray8Node(voxels, numCubes, numPoints, true, sharedOrient);
     qDebug() << "[StressAnalysis::solveSingleLoadCase]   [DEBUG] numCubes =" << numCubes
              << " numPoints(param) =" << numPoints
@@ -692,7 +727,8 @@ SingleShotResult StressAnalysis::solveSingleLoadCase(short int numCubes, int num
     // and one D-prescribed corner pair, to see whether ANSYS actually honored
     // the periodic constraints (vs. the node-weighted AVG EPS metric above,
     // which is only a coarse proxy and may not be reliable on its own).
-    {
+    // Not with split nodes, where a coordinate can name several nodes.
+    if (femConnectivity == FemConnectivity::Shared) {
         const float mid = numCubes / 2.0f;
         float ux_x1 = temp_wr->getValByCoord(0.0f, mid, mid, UX);
         float ux_x2 = temp_wr->getValByCoord((float)numCubes, mid, mid, UX);

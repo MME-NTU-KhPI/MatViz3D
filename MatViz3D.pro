@@ -239,6 +239,7 @@ HEADERS += \
     algorithmfactory.h \
     algorithmplugin.h \
     ansyswrapper.h \
+    fe_connectivity.hpp \
     composite.h \
     dlca.h \
     lattice.h \

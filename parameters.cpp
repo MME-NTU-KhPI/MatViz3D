@@ -83,6 +83,7 @@ QString Parameters::polycrystall_neighborhood = "Moore (26)";
 QString Parameters::prob_matrix_mode = "Volume Sampling";
 QString Parameters::local_criterion = "auto";
 QString Parameters::hill_space = "auto";
+QString Parameters::fem_connectivity = "auto";
 double  Parameters::yield_stress = 120e6;   // = 2*CRSS: uniaxial yield at Schmid factor 0.5
 double  Parameters::yield_percentile = 0.0; // auto
 float Parameters::halfaxis_a = 1.5f;
@@ -455,6 +456,7 @@ void Parameters::resetDefaults()
     stressMode = "dataset";
     local_criterion = "auto";
     hill_space = "auto";
+    fem_connectivity = "auto";
     yield_stress = 120e6;
     yield_percentile = 0.0;
     for (int i = 0; i < 6; ++i) stressEps[i] = 0.0;
@@ -1370,6 +1372,46 @@ double Parameters::resolveYieldPercentile(const QString& algorithm, double perce
     // percentile below the maximum lands there and the macro yield point
     // overshoots the solid's own yield stress.
     return name.compare("DLCA", Qt::CaseInsensitive) == 0 ? 1.0 : 0.98;
+}
+
+QString Parameters::structureAlgorithm()
+{
+    return s_grid ? QString::fromStdString(s_grid->algorithm()).trimmed() : QString();
+}
+
+bool Parameters::isDlca(const QString& algorithm)
+{
+    QString name = algorithm.trimmed();
+    if (const AlgorithmPlugin* plugin = AlgorithmFactory::instance().pluginFor(name))
+        name = plugin->name;
+    return name.compare("DLCA", Qt::CaseInsensitive) == 0;
+}
+
+FemConnectivity Parameters::resolveFemConnectivity(const QString& algorithm, const QString& setting, QString* error)
+{
+    if (error) error->clear();
+    const QString mode = setting.trimmed().toLower();
+    if (mode == "shared") return FemConnectivity::Shared;
+    if (isDlca(algorithm)) return FemConnectivity::Face;
+    if (mode == "face" && error)
+        *error = QString("fem_connectivity = face is for DLCA structures only; this structure was made by %1. "
+                         "Use auto or shared")
+                     .arg(algorithm.trimmed().isEmpty() ? QStringLiteral("an unknown algorithm") : algorithm.trimmed());
+    return FemConnectivity::Shared;
+}
+
+QString Parameters::femConnectivityError()
+{
+    QString error;
+    resolveFemConnectivity(structureAlgorithm(), fem_connectivity, &error);
+    return error;
+}
+
+std::string Parameters::openedGridAlgorithm(const VoxelGrid& opened, const QString& nameInFile)
+{
+    if (s_grid && !s_grid->algorithm().empty() && s_grid->sameVoxels(opened))
+        return s_grid->algorithm();
+    return nameInFile.trimmed().toStdString();
 }
 
 void Parameters::setLatticeOverride(const QString& value)
