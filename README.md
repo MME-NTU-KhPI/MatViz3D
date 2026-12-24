@@ -351,6 +351,23 @@ MatViz3D --neural 12345 --neural_compare
 
 </details>
 
+#### Recording a GIF
+
+In the toolbar, open the arrow next to GIF to choose the mode, resolution, frame limit, playback rate, camera rotation and looping. Click **Custom** to enter a value. The settings persist between sessions. Click the GIF icon to arm the next **START**. That run uses the selected recording mode independently of the live animation toggle. After generation, choose the output file. The save dialog shows the playback duration.
+
+```bash
+MatViz3D --nogui --autostart --algorithm Polycrystall --size 64 --points 30 --seed 42 \
+         --fft_gpu 0 --gif growth.gif --gif_frames 0 --gif_fps 15
+```
+
+- `--gif_mode generation` (default) records the initial grid and completed iterations of Polycrystall, Probability and DLCA. Voronoi, Composite, Lattice and unknown plugins expose only the initial and final grids to this mode. The recorder never infers changes inside a step.
+- `--gif_mode animation` or `--animate` records the algorithm's demonstration. This can include a simulated reveal. Conflicting CLI modes are rejected.
+- `--gif_mode turntable` rotates the final grid. A positive frame limit sets the number of views. Zero gives one view of the single final state. In the other modes `--gif_rotate` moves the camera over the selected states.
+
+`--gif_frames` limits playback to 2–10000 frames (default 60). Zero includes every retained state. The recorder samples by original iteration number and keeps both endpoints. When the 1 GiB journal fills, it warns and increases the capture interval. No missing states are synthesized.
+
+`--gif_fps` sets playback speed only (1–100, default 15). Each selected state gets one interval, including unchanged steps. Identical consecutive images share their combined delay, rounded cumulatively to 10 ms. The example records 32 states in 2.13 s. OpenGL is required. Use `--gif_size` for the square side in pixels (default 720) and `--gif_loop 0` to play once.
+
 #### Python
 
 ```python
@@ -733,6 +750,23 @@ MatViz3D --neural 12345 --neural_compare
 | `--working_directory <dir>` | Робоча директорія ANSYS |
 
 </details>
+
+#### Запис GIF
+
+На панелі інструментів натисніть стрілку біля GIF, щоб вибрати режим, роздільну здатність, ліміт кадрів, швидкість відтворення, обертання камери та повторення. Натисніть **Custom**, щоб ввести своє значення. Налаштування зберігаються між сеансами. Натисніть піктограму GIF, щоб записати наступний запуск **START**. Для цього запуску діє вибраний режим запису незалежно від перемикача анімації. Після генерації виберіть файл. Вікно збереження показує тривалість відтворення.
+
+```bash
+MatViz3D --nogui --autostart --algorithm Polycrystall --size 64 --points 30 --seed 42 \
+         --fft_gpu 0 --gif growth.gif --gif_frames 0 --gif_fps 15
+```
+
+- `--gif_mode generation` (типово) записує початкову сітку й завершені ітерації Polycrystall, Probability та DLCA. Для Voronoi, Composite, Lattice і невідомих плагінів у цьому режимі доступні лише початкова й кінцева сітки. Проміжні зміни всередині кроку не реконструюються.
+- `--gif_mode animation` або `--animate` записує демонстрацію алгоритму. Вона може імітувати поступову появу структури. Несумісні режими в командному рядку спричиняють помилку.
+- `--gif_mode turntable` обертає готову структуру. Додатний ліміт кадрів визначає кількість ракурсів. Нуль дає один ракурс єдиного кінцевого стану. В інших режимах `--gif_rotate` обертає камеру під час показу вибраних станів.
+
+`--gif_frames` задає верхню межу кількості кадрів від 2 до 10000 (типово 60). Нуль включає всі збережені стани. Кадри вибираються за початковими номерами ітерацій зі збереженням першого й останнього станів. Коли журнал заповнюється (1 ГіБ), програма виводить попередження й збільшує інтервал запису. Пропущені стани не відтворюються штучно.
+
+`--gif_fps` задає лише швидкість відтворення (1–100, типово 15). Кожен вибраний стан займає один інтервал, зокрема й крок без змін. Однакові сусідні зображення об’єднуються зі збереженням сумарної тривалості та округленням накопиченого часу до 10 мс. У прикладі 32 стани відтворюються за 2,13 с. Потрібен OpenGL. `--gif_size` задає сторону квадратного кадру в пікселях (типово 720), а `--gif_loop 0` вимикає повторення.
 
 #### Python
 

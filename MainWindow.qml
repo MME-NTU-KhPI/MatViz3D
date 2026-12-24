@@ -21,6 +21,7 @@ Window {
     readonly property int pageMinWidth: 1000
     readonly property int pageMinHeight: 640
     title: qsTr("MatViz3D")
+    readonly property var generationController: mainWindowWrapper
 
     // The Data panel shows the generator (algorithm + parameters), the dataset
     // browser (rows of a dataset folder), the property selector (target
@@ -935,7 +936,7 @@ Window {
 
                                 onClicked: {
                                     if (comboBox.currentIndex === -1) return
-                                    mainWindowWrapper.onStartButton()
+                                    mainWindow.generationController.onStartButton()
                                 }
                             }
                         }
@@ -1074,24 +1075,67 @@ Window {
                         }
                     }
 
-                    Image {
-                        id: gifToggle
-                        Layout.preferredWidth: 26
+                    Item {
+                        Layout.preferredWidth: 42
                         Layout.preferredHeight: 26
 
-                        property bool isActive: false
+                        Image {
+                            id: gifToggle
+                            objectName: "gifToggle"
+                            width: 26
+                            height: 26
+                            readonly property bool isActive: Parameters.isGifRecording
+                            source: isActive ? "qrc:/img/toolBar/gifIcon_on.svg" : "qrc:/img/toolBar/gifIcon_off.svg"
+                            fillMode: Image.PreserveAspectFit
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                hoverEnabled: true
+                                ToolTip.visible: containsMouse
+                                ToolTip.text: qsTr("Record the next generation as a GIF")
+                                onClicked: Parameters.setIsGifRecording(!gifToggle.isActive)
+                            }
+                        }
 
-                        source: isActive ? "qrc:/img/toolBar/gifIcon_on.svg" : "qrc:/img/toolBar/gifIcon_off.svg"
-                        fillMode: Image.PreserveAspectFit
                         MouseArea {
-                            anchors.fill: parent
+                            id: gifArrow
+                            objectName: "gifArrow"
+                            anchors.right: parent.right
+                            width: 15
+                            height: 26
                             cursorShape: Qt.PointingHandCursor
                             hoverEnabled: true
-                            ToolTip.visible: containsMouse
-                            ToolTip.text: qsTr("Toggle GIF recording")
-                            onClicked: {
-                                gifToggle.isActive = !gifToggle.isActive;
-                                Parameters.setIsGifRecording(gifToggle.isActive);
+                            ToolTip.visible: containsMouse && !gifPopup.visible
+                            ToolTip.delay: 500
+                            ToolTip.text: qsTr("GIF recording settings")
+                            onClicked: gifPopup.visible ? gifPopup.close() : gifPopup.open()
+
+                            Canvas {
+                                anchors.centerIn: parent
+                                width: 8
+                                height: 5
+                                readonly property color stroke: gifArrow.containsMouse || gifPopup.visible
+                                                                ? Theme.accent : Theme.text
+                                onStrokeChanged: requestPaint()
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.reset()
+                                    ctx.beginPath()
+                                    ctx.moveTo(1, 1)
+                                    ctx.lineTo(4, 4)
+                                    ctx.lineTo(7, 1)
+                                    ctx.strokeStyle = stroke
+                                    ctx.lineWidth = 1.5
+                                    ctx.lineCap = "round"
+                                    ctx.lineJoin = "round"
+                                    ctx.stroke()
+                                }
+                            }
+
+                            GifSettingsPopup {
+                                id: gifPopup
+                                controller: mainWindow.generationController
+                                font.family: montserrat.name
                             }
                         }
                     }

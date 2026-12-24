@@ -24,6 +24,7 @@
 #include "test_requestcheck.h"
 #include "test_dlca.h"
 #include "test_voxelgrid.h"
+#include "test_growthrecorder.h"
 #include "test_points_input.h"
 #include "test_param_panel.h"
 #include "test_ansys_locate.h"
@@ -117,6 +118,9 @@ int main(int argc, char *argv[])
 
     TestDlca testDlca;
     runSuite(&testDlca, "TestDlca");
+
+    TestGrowthRecorder testRecorder;
+    runSuite(&testRecorder, "TestGrowthRecorder");
 
     TestVoxelGrid testVoxelGrid;
     runSuite(&testVoxelGrid, "TestVoxelGrid");

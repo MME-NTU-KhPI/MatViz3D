@@ -4,12 +4,15 @@
 #include <QCommandLineParser>
 #include "texturelibrary.h"
 
+namespace gif { struct Settings; }
+
 class Commandline_Parser
 {
 public:
     Commandline_Parser();
     static void setupParser(QCommandLineParser &parser);
-    static bool processOptions(const QCommandLineParser &parser, QString *error = nullptr);
+    static bool processOptions(const QCommandLineParser &parser, QString *error = nullptr,
+                               gif::Settings* gifOptions = nullptr);
     static QString buildApplicationDescription();
     static void printJsonHelp();
 

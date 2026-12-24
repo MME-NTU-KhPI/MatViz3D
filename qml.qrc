@@ -6,6 +6,7 @@
         <file>ScrollPage.qml</file>
         <file>ScrollMenu.qml</file>
         <file>MainWindow.qml</file>
+        <file>GifSettingsPopup.qml</file>
         <file>AboutView.qml</file>
         <file>StatisticsView.qml</file>
         <file>fonts/Montserrat-Regular.ttf</file>

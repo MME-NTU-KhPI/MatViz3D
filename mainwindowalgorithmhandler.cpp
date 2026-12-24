@@ -2,6 +2,8 @@
 #include "ansyswrapper.h"
 #include "algorithmfactory.h"
 #include "grainclean.hpp"
+#include "growthrecorder.h"
+#include "gifencoder.h"
 #include "openglwidgetqml.h"
 #include "parameters.h"
 #include "texturelibrary.h"
@@ -13,12 +15,92 @@
 #include <algorithm>
 #include <chrono>
 #include <QApplication>
+#include <QFileDialog>
+#include <QProgressDialog>
 #include <QMessageBox>
 #include <QDebug>
 #include <QFile>
 #include <QElapsedTimer>
 #include <omp.h>
 #include <cmath>
+
+namespace {
+bool renderGif(const GrowthRecorder& recording, const QString& path, gif::Settings options,
+               const std::function<bool(int)>& progress, QString& error)
+{
+    QElapsedTimer timer;
+    timer.start();
+    const QSize size(options.size, options.size);
+    auto view = OpenGLWidgetQML::recordingView(size);
+    const bool turntable = options.mode == gif::Mode::Turntable;
+    const auto frames = recording.selectFrames(turntable ? 2 : options.frames);
+    options.frames = turntable ? std::max(1, options.frames) : int(frames.size());
+    // Walk the journal once, even when exporting every iteration of a long run.
+    std::shared_ptr<VoxelGrid> grid;
+    auto render = [&](int k) -> QImage {
+        if (k == 0) {
+            grid = recording.replay(turntable ? frames.back() : frames.front());
+            if (!grid) return {};
+            view->setVoxels(grid);
+        } else if (!turntable) {
+            if (!recording.advance(*grid, frames[k-1], frames[k])) return {};
+            view->setVoxels(grid);
+        }
+        if (turntable || options.rotate)
+            view->setYRotation(-45 * 16 + qRound(360.0 * 16 * k / options.frames));
+        return view->renderHeadless(size, RenderOpenGL::CaptureBackground::Theme);
+    };
+    if (!gif::write(path, options, render, progress, error)) return false;
+    qInfo() << "[GIF] Playback slots:" << options.frames << "FPS:" << options.fps
+            << "export ms:" << timer.elapsed();
+    return true;
+}
+
+double saveRecording(const GrowthRecorder& recording, int grains, const gif::Settings& options)
+{
+    const int count = options.playbackCount(int(recording.stateCount()));
+    const double seconds = options.duration(count);
+    const auto caption = options.mode == gif::Mode::Turntable ? QObject::tr("Save GIF (%1 views, %2 s)")
+                                                             : QObject::tr("Save GIF (%1 states, %2 s)");
+    const auto title = count == 1 ? QObject::tr("Save GIF (%1 s)").arg(seconds, 0, 'f', 2)
+                                  : caption.arg(count).arg(seconds, 0, 'f', 2);
+    QFileDialog dialog(nullptr, title);
+    dialog.setOption(QFileDialog::DontUseNativeDialog);
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setNameFilter(QObject::tr("Animated GIF (*.gif)"));
+    dialog.setDefaultSuffix("gif");
+    dialog.selectFile("growth.gif");
+    if (grains > 256)
+        dialog.setLabelText(QFileDialog::FileType, QObject::tr("GIF palette limited to 256 colours"));
+    if (dialog.exec() != QDialog::Accepted) return 0;
+
+    const QString path = dialog.selectedFiles().first();
+    QProgressDialog progress(QObject::tr("Rendering GIF…"), QObject::tr("Cancel"), 0, count);
+    progress.setWindowModality(Qt::ApplicationModal);
+    progress.setMinimumDuration(0);
+    progress.setAutoReset(false);
+    auto advance = [&](int k) {
+        if (progress.wasCanceled()) return false;
+        progress.setValue(k);
+        return !progress.wasCanceled();
+    };
+    QString error;
+    bool saved = false;
+    try {
+        saved = renderGif(recording, path, options, advance, error);
+    } catch (const std::bad_alloc&) {
+        error = QObject::tr("Not enough memory to render the recording.");
+    }
+    progress.close();
+    if (saved)
+        qInfo().noquote() << "[GIF] Saved" << path;
+    else if (!error.isEmpty())
+        QMessageBox::warning(nullptr, QObject::tr("GIF export failed"), error);
+    else
+        qInfo() << "[GIF] Export cancelled";
+    return saved ? seconds : 0;
+}
+} // namespace
 
 MainWindowAlgorithmHandler::MainWindowAlgorithmHandler(QObject *parent) : QObject(parent) {}
 
@@ -66,7 +148,13 @@ bool MainWindowAlgorithmHandler::validateParameters()
     return true;
 }
 
-bool MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
+bool MainWindowAlgorithmHandler::hasGenerationSteps(const QString& algorithmName)
+{
+    // One-pass and unknown plugins keep their normal Generate_To_End path.
+    return algorithmName == "Polycrystall" || algorithmName == "Probability" || algorithmName == "DLCA";
+}
+
+bool MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName, gif::Settings options)
 {
     clock_t start_time = clock();
 
@@ -78,6 +166,7 @@ bool MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
         return false;
     }
 
+    m_headlessRecording.reset();
     if (!validateParameters()) return false;
 
     registerAlgorithms();
@@ -92,9 +181,12 @@ bool MainWindowAlgorithmHandler::runAlgorithm(const QString& algorithmName)
         return false;
     }
 
-    setAlgorithmFlags(*algorithm);
+    // Snapshot the request before updateScene() can dispatch GUI events.
+    const bool record = params.getIsGifRecording();
+    const bool animate = record ? options.mode == gif::Mode::Animation : params.getIsAnimation();
+    setAlgorithmFlags(*algorithm, animate);
 
-    if (!executeAlgorithm(*algorithm, algorithmName)) return false;
+    if (!executeAlgorithm(*algorithm, algorithmName, record ? &options : nullptr)) return false;
 
     logExecutionTime(start_time);
     emit algorithmFinished();
@@ -108,7 +200,8 @@ void MainWindowAlgorithmHandler::logExecutionTime(clock_t start_time)
     qDebug() << "Total execution time: " << elapsed_time << " seconds";
 }
 
-bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName)
+bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, const QString& algorithmName,
+                                                   const gif::Settings* recordingOptions)
 {
     Parameters& params = *Parameters::instance();
     OpenGLWidgetQML *ogl = OpenGLWidgetQML::getInstance();
@@ -223,27 +316,32 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
         onLastClosed = QObject::connect(gui, &QGuiApplication::lastWindowClosed,
                                         [&windowClosed] { windowClosed = true; });
 
-    if (params.getIsGifRecording()) {
-        qWarning().noquote() << QString("[GIF] %1: recording is on, but GIF export is not implemented "
-                                        "in this build; no frames are captured and no .gif file is written%2")
-                                    .arg(algorithmName,
-                                         params.getIsAnimation() ? QString()
-                                                                 : QString(" (animation is also off, so there "
-                                                                           "would be only one frame)"));
+    std::unique_ptr<GrowthRecorder> recording;
+    if (recordingOptions) {
+        params.setIsGifRecording(false);
+        try {
+            recording = std::make_unique<GrowthRecorder>(*algorithm.grid());
+        } catch (const std::bad_alloc&) {
+            qWarning() << "[GIF] Not enough memory to start recording; continuing generation";
+        }
     }
 
-    if( params.getIsAnimation() )
+    const bool animate = algorithm.getAnimation();
+    const auto mode = recordingOptions ? recordingOptions->mode : gif::Mode::Generation;
+    if (animate || (recording && mode == gif::Mode::Generation && hasGenerationSteps(algorithmName)))
     {
-        updateScene();
-        while(!algorithm.getDone() && !windowClosed)
+        if (animate) updateScene();
+        while (!algorithm.getDone() && !windowClosed)
         {
             algorithm.Next_Iteration();
-            updateScene();
+            if (recording) recording->capture(*algorithm.grid(), algorithm.getDone());
+            if (animate) updateScene();
         }
     }
     else
     {
         algorithm.Generate_To_End();
+        if (recording) recording->capture(*algorithm.grid(), true);
     }
     QObject::disconnect(onLastClosed);
 
@@ -259,8 +357,22 @@ bool MainWindowAlgorithmHandler::executeAlgorithm(Parent_Algorithm& algorithm, c
 
     cleanGrains(algorithm, algorithmName);
 
+    if (recording) {
+        const char* label = mode == gif::Mode::Animation ? "Animation"
+                          : mode == gif::Mode::Turntable ? "Turntable" : "Generation";
+        qInfo() << "[GIF] Mode:" << label << "states:" << recording->stateCount()
+                << "Journal bytes:" << recording->journalBytes();
+    }
     updateScene();
     algorithm.CleanUp();
+    if (recording && ogl) {
+        const auto seconds = saveRecording(*recording, totalColors, *recordingOptions);
+        if (seconds > 0) emit gifSaved(seconds);
+    } else if (recording) {
+        if (totalColors > 256)
+            qWarning() << "[GIF] More than 256 grains. MP4 is recommended to preserve distinct colours.";
+        m_headlessRecording = std::move(recording);
+    }
     return true;
 }
 
@@ -292,10 +404,27 @@ void MainWindowAlgorithmHandler::cleanGrains(Parent_Algorithm& algorithm, const 
                              .arg(before).arg(after).arg(seconds, 0, 'f', 3);
 }
 
-void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm)
+bool MainWindowAlgorithmHandler::saveHeadlessGif(const QString& path, const gif::Settings& options,
+                                                 QString& error)
+{
+    // Release the journal before any subsequent screenshot or stress solve.
+    auto recording = std::move(m_headlessRecording);
+    if (!recording) {
+        error = QStringLiteral("No growth recording available");
+        return false;
+    }
+    try {
+        return renderGif(*recording, path, options, [](int) { return true; }, error);
+    } catch (const std::bad_alloc&) {
+        error = QStringLiteral("Not enough memory to render the recording");
+        return false;
+    }
+}
+
+void MainWindowAlgorithmHandler::setAlgorithmFlags(Parent_Algorithm& algorithm, bool animate)
 {
     Parameters& params = *Parameters::instance();
-    algorithm.setAnimation(params.getIsAnimation());
+    algorithm.setAnimation(animate);
     algorithm.setWaveGeneration(params.getIsWaveGeneration());
     algorithm.setPeriodicStructure(params.getIsPeriodic());
     algorithm.setThinLayer(params.getIsThinLayer());

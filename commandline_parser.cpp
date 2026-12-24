@@ -13,6 +13,7 @@
 #include <QRegularExpression>
 #include "cpuinfo.hpp"
 #include "commandline_parser.h"
+#include "gifencoder.h"
 #include "mycelium.h"
 #include "config_source.h"
 #include "dbmanager.h"
@@ -133,6 +134,10 @@ QString Commandline_Parser::buildApplicationDescription()
     desc += "  --form_a/b/c:            bio-inspired / architected forms (glass_sponge ... box_shell): three shape\n"
             "                           knobs 0..1 whose meaning depends on the form, e.g. glass_sponge diagonal offset /\n"
             "                           thickness / horizontal bracing (default 0.5 each)\n";
+    desc += "  --gif <file.gif>:        record with --nogui --autostart (requires OpenGL).\n"
+            "                           --gif_mode generation (default), animation (--animate) or turntable.\n"
+            "                           --gif_frames 60 (maximum, 0 for all states), --gif_fps 15 (playback only).\n"
+            "                           --gif_size 720 --gif_loop 1, optional --gif_rotate\n";
     desc += "  --screenshot <file>:     with --nogui --autostart: a picture of the structure, rendered without a window (.png | .pdf);\n"
             "                           --dpi (300), --background theme | white | transparent (white), --width_cm (0 = view size),\n"
             "                           --view_size WxH (1200x900), --outlines off | boundaries | voxels, --pdf_vector,\n"
@@ -205,6 +210,20 @@ void Commandline_Parser::setupParser(QCommandLineParser &parser)
         "[Output] Output HDF5 file path for structure and fields (default: current_ls.hdf5).", "file"));
     parser.addOption(QCommandLineOption("csv",
                                         "Write the generated voxel grid to a CSV file (X;Y;Z;Color).", "file"));
+    parser.addOption(QCommandLineOption("gif",
+        "[Output] Save an animated .gif with --nogui --autostart. Requires OpenGL.", "file"));
+    parser.addOption(QCommandLineOption("gif_mode",
+        "[Output] Record generation (default), animation (--animate) or turntable (final grid only).", "mode"));
+    parser.addOption(QCommandLineOption("gif_frames",
+        "[Output] Maximum frames (2..10000, default 60). Use 0 for all states.", "n"));
+    parser.addOption(QCommandLineOption("gif_fps",
+        "[Output] GIF playback FPS only (1..100, default 15).", "n"));
+    parser.addOption(QCommandLineOption("gif_size",
+        "[Output] Square GIF frame size in pixels (16..4096, default 720).", "px"));
+    parser.addOption(QCommandLineOption("gif_rotate",
+        "[Output] Rotate the camera through 360 degrees during growth. Always on for turntables."));
+    parser.addOption(QCommandLineOption("gif_loop",
+        "[Output] Loop the GIF continuously (1, default) or play once (0).", "0|1"));
     parser.addOption(QCommandLineOption("screenshot",
         "[Output] With --nogui --autostart: write a picture of the structure, rendered without a window: .png or .pdf.", "file"));
     parser.addOption(QCommandLineOption("dpi",
@@ -630,6 +649,13 @@ void Commandline_Parser::printJsonHelp()
     addOpt("seed-sigma", "Grid", "double", "sigma", "0.3", "Sobol seed dispersion: 0 = most uniform grains, 1 ~ random");
     addOpt("output", "Output", "string", "file", "current_ls.hdf5", "Output HDF5 filepath for structure and fields");
     addOpt("csv", "Output", "string", "file", "", "CSV export of the voxel grid (X;Y;Z;Color)");
+    addOpt("gif", "Output", "string", "file", "", "With --nogui --autostart, save an animated .gif using OpenGL");
+    addOpt("gif_mode", "Output", "string", "mode", "generation", "Completed generation states, algorithm animation (--animate) or rotating final grid", {"generation", "animation", "turntable"});
+    addOpt("gif_frames", "Output", "int", "n", "60", "Maximum frames (2..10000) or 0 for all states");
+    addOpt("gif_fps", "Output", "int", "n", "15", "GIF playback FPS only (1..100)");
+    addOpt("gif_size", "Output", "int", "px", "720", "Square frame size in pixels (16..4096)");
+    addOpt("gif_rotate", "Output", "bool", "", "false", "Rotate during growth. Always enabled for turntables");
+    addOpt("gif_loop", "Output", "int", "0|1", "1", "Loop continuously (1) or play once (0)", {"0", "1"});
     addOpt("screenshot", "Output", "string", "file", "", "With --nogui --autostart: picture of the structure rendered without a window (.png or .pdf)");
     addOpt("dpi", "Output", "int", "dpi", "300", "Resolution of --screenshot");
     addOpt("background", "Output", "string", "kind", "white", "Background of --screenshot",
@@ -2028,7 +2054,8 @@ bool applyParameter(const QString& key, const QString& value, QString* error)
     return Commandline_Parser::applyParameter(key, value, error);
 }
 
-bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QString* error)
+bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QString* error,
+                                        gif::Settings* gifOptions)
 {
     Parameters* params = Parameters::instance();
     QSet<QString> appliedKeys;
@@ -2038,6 +2065,26 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
         qCritical().noquote() << msg;
         return false;
     };
+
+    gif::Settings recording;
+    if (parser.isSet("gif")) {
+        if (!parser.isSet("nogui") || !parser.isSet("autostart"))
+            return setErr("--gif requires --nogui --autostart");
+        if (!parser.value("gif").endsWith(".gif", Qt::CaseInsensitive))
+            return setErr("--gif expects a .gif file");
+        for (const QString& key : {QStringLiteral("mode"), QStringLiteral("frames"), QStringLiteral("fps"),
+                                   QStringLiteral("size"), QStringLiteral("loop")}) {
+            const QString name = "gif_" + key;
+            if (!parser.isSet(name)) continue;
+            const QString problem = recording.setOption(key, parser.value(name));
+            if (!problem.isEmpty()) return setErr(problem);
+        }
+        recording.rotate = parser.isSet("gif_rotate");
+    } else {
+        for (const auto& name : parser.optionNames())
+            if (name.startsWith("gif_"))
+                return setErr(QString("--%1 requires --gif <file.gif>").arg(name));
+    }
 
     auto normalizeKey = [](const QString& k) -> QString {
         QString s = k.trimmed().toLower();
@@ -2261,5 +2308,15 @@ bool Commandline_Parser::processOptions(const QCommandLineParser& parser, QStrin
         qInfo() << "Number of threads:" << params->getNumThreads();
     }
 
+    if (parser.isSet("gif")) {
+        if (params->getIsAnimation()) {
+            if (parser.isSet("gif_mode") && recording.mode != gif::Mode::Animation)
+                return setErr("--gif_mode conflicts with animation enabled. Use --gif_mode animation");
+            recording.mode = gif::Mode::Animation;
+        }
+        params->setIsAnimation(recording.mode == gif::Mode::Animation);
+        params->setIsGifRecording(true);
+    }
+    if (gifOptions) *gifOptions = recording;
     return true;
 }

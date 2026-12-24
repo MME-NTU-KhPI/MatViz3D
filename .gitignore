@@ -119,3 +119,7 @@ __pycache__/
 # audit artifacts (bug hunt: reports, harness, scratch build)
 audit/
 build-audit/
+
+/cmp/
+/docs/yield_check/
+/scripts/

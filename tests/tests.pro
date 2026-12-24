@@ -1,4 +1,4 @@
-QT += core gui widgets quick testlib sql
+QT += core gui widgets quick testlib sql concurrent
 CONFIG += console c++17 testcase
 CONFIG -= app_bundle
 
@@ -56,6 +56,8 @@ win32 {
 SOURCES += \
     ../parameters.cpp \
     ../parent_algorithm.cpp \
+    ../growthrecorder.cpp \
+    ../gifencoder.cpp \
     ../polycrystall.cpp \
     ../probability_algorithm.cpp \
     ../algorithmplugin.cpp \
@@ -81,6 +83,8 @@ SOURCES += \
 HEADERS += \
     ../parameters.h \
     ../parent_algorithm.h \
+    ../growthrecorder.h \
+    ../gifencoder.h \
     ../polycrystall.h \
     ../probability_algorithm.h \
     ../algorithmplugin.h \
@@ -151,6 +155,7 @@ SOURCES += \
     ../opencl_runtime.cpp \
     test_dlca.cpp \
     test_voxelgrid.cpp \
+    test_growthrecorder.cpp \
     test_points_input.cpp \
     test_param_panel.cpp \
     test_ansys_locate.cpp \
@@ -196,6 +201,7 @@ HEADERS += \
     ../opencl_runtime.h \
     test_dlca.h \
     test_voxelgrid.h \
+    test_growthrecorder.h \
     test_points_input.h \
     test_param_panel.h \
     test_ansys_locate.h \
